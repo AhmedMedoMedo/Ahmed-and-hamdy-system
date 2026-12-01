@@ -215,6 +215,8 @@ export interface MonthSummary {
   netMonthMovement: number;     // newSales - newCollections
   carriedForwardDebt: number;   // ديون مرحلة من الشهور السابقة
   endingDebt: number;           // إجمالي الدين بنهاية هذا الشهر
+  discountsTotal: number;       // إجمالي الخصومات الممنوحة خلال هذا الشهر
+  discountsCount: number;       // عدد عمليات الخصم خلال هذا الشهر
   invoicesCount: number;
   paymentsCount: number;
   expensesCount: number;

@@ -5,7 +5,8 @@ import {
   Archive, 
   Calendar, 
   CheckCircle2,
-  ChevronLeft
+  ChevronLeft,
+  BadgePercent
 } from 'lucide-react';
 
 export const MonthlyArchiveView: React.FC = () => {
@@ -99,34 +100,94 @@ export const MonthlyArchiveView: React.FC = () => {
                 )}
               </div>
 
-              {/* 4 Numbers Grid */}
-              <div className="grid grid-cols-2 gap-1.5 text-xs mb-2.5">
-                <div className="p-2 bg-slate-50 dark:bg-slate-900/50 rounded-xl border border-slate-100 dark:border-slate-700/60">
-                  <span className="text-slate-500 dark:text-slate-400 text-[10px] block">مبيعات هذا الشهر</span>
-                  <span className="font-bold font-mono-num text-slate-900 dark:text-white text-xs">
+              {/* 7-Stat Financial Summary Grid */}
+              <div className="grid grid-cols-2 gap-2.5 text-xs mb-3">
+                {/* 1. مبيعات هذا الشهر */}
+                <div className="p-2.5 bg-blue-50/50 dark:bg-blue-950/20 rounded-xl border border-blue-200/80 dark:border-blue-900/40">
+                  <span className="text-blue-700 dark:text-blue-400 text-[10px] font-bold block mb-0.5">
+                    مبيعات هذا الشهر
+                  </span>
+                  <span className="font-black font-mono-num text-blue-700 dark:text-blue-300 text-xs sm:text-sm block whitespace-nowrap">
                     {formatCurrency(month.newSales, currency)}
                   </span>
-                </div>
-
-                <div className="p-2 bg-teal-50/50 dark:bg-teal-950/20 rounded-xl border border-teal-100 dark:border-teal-900/40">
-                  <span className="text-teal-800 dark:text-teal-300 text-[10px] block">تحصيلات هذا الشهر</span>
-                  <span className="font-bold font-mono-num text-teal-700 dark:text-teal-400 text-xs">
-                    {formatCurrency(month.newCollections, currency)}
+                  <span className="text-[10px] text-blue-600/80 dark:text-blue-400/80 font-mono-num font-semibold mt-0.5 block">
+                    {month.invoicesCount} فاتورة بيع
                   </span>
                 </div>
 
-                <div className="p-2 bg-amber-50/50 dark:bg-amber-950/20 rounded-xl border border-amber-100 dark:border-amber-900/40">
-                  <span className="text-amber-800 dark:text-amber-300 text-[10px] block">ديون مرحّلة سابقة</span>
-                  <span className="font-bold font-mono-num text-amber-700 dark:text-amber-400 text-xs">
+                {/* 2. تحصيلات هذا الشهر */}
+                <div className="p-2.5 bg-emerald-50/50 dark:bg-emerald-950/20 rounded-xl border border-emerald-200/80 dark:border-emerald-900/40">
+                  <span className="text-emerald-700 dark:text-emerald-400 text-[10px] font-bold block mb-0.5">
+                    تحصيلات هذا الشهر
+                  </span>
+                  <span className="font-black font-mono-num text-emerald-600 dark:text-emerald-400 text-xs sm:text-sm block whitespace-nowrap">
+                    +{formatCurrency(month.newCollections, currency)}
+                  </span>
+                  <span className="text-[10px] text-emerald-600/80 dark:text-emerald-400/80 font-mono-num font-semibold mt-0.5 block">
+                    {month.paymentsCount} دفعة تحصيل
+                  </span>
+                </div>
+
+                {/* 3. مسحوبات الشهر */}
+                <div className="p-2.5 bg-orange-50/50 dark:bg-orange-950/20 rounded-xl border border-orange-200/80 dark:border-orange-900/40">
+                  <span className="text-orange-700 dark:text-orange-400 text-[10px] font-bold block mb-0.5">
+                    مسحوبات الشهر
+                  </span>
+                  <span className="font-black font-mono-num text-orange-600 dark:text-orange-400 text-xs sm:text-sm block whitespace-nowrap">
+                    -{formatCurrency(month.newExpenses, currency)}
+                  </span>
+                  <span className="text-[10px] text-orange-600/80 dark:text-orange-400/80 font-mono-num font-semibold mt-0.5 block">
+                    {month.expensesCount} عملية سحب
+                  </span>
+                </div>
+
+                {/* 4. صافي التحصيل الفعلي */}
+                <div className="p-2.5 bg-teal-50/50 dark:bg-teal-950/20 rounded-xl border border-teal-200/80 dark:border-teal-900/40">
+                  <span className="text-teal-700 dark:text-teal-300 text-[10px] font-bold block mb-0.5">
+                    صافي التحصيل الفعلي
+                  </span>
+                  <span className="font-black font-mono-num text-teal-700 dark:text-teal-400 text-xs sm:text-sm block whitespace-nowrap">
+                    {formatCurrency(month.netCollections, currency)}
+                  </span>
+                  <span className="text-[10px] text-teal-600/80 dark:text-teal-400/80 font-mono-num font-semibold mt-0.5 block">
+                    {month.paymentsCount + month.expensesCount} حركة نقدية
+                  </span>
+                </div>
+
+                {/* 5. ديون مرحلة سابقة */}
+                <div className="p-2.5 bg-amber-50/50 dark:bg-amber-950/20 rounded-xl border border-amber-200/80 dark:border-amber-900/40">
+                  <span className="text-amber-800 dark:text-amber-300 text-[10px] font-bold block mb-0.5">
+                    ديون مرحلة سابقة
+                  </span>
+                  <span className="font-black font-mono-num text-amber-700 dark:text-amber-400 text-xs sm:text-sm block whitespace-nowrap">
                     {formatCurrency(month.carriedForwardDebt, currency)}
                   </span>
                 </div>
 
-                <div className="p-2 bg-rose-50/50 dark:bg-rose-950/20 rounded-xl border border-rose-100 dark:border-rose-900/40">
-                  <span className="text-rose-800 dark:text-rose-300 text-[10px] block">صافي الدين النهائي</span>
-                  <span className="font-bold font-mono-num text-rose-600 dark:text-rose-400 text-xs">
+                {/* 6. صافي الدين النهائي */}
+                <div className="p-2.5 bg-rose-50/50 dark:bg-rose-950/20 rounded-xl border border-rose-200/80 dark:border-rose-900/40">
+                  <span className="text-rose-800 dark:text-rose-300 text-[10px] font-bold block mb-0.5">
+                    صافي الدين النهائي
+                  </span>
+                  <span className="font-black font-mono-num text-rose-600 dark:text-rose-400 text-xs sm:text-sm block whitespace-nowrap">
                     {formatCurrency(month.endingDebt, currency)}
                   </span>
+                </div>
+
+                {/* 7. خصومات الشهر (Full Width) */}
+                <div className="col-span-2 p-2.5 bg-purple-50/40 dark:bg-purple-950/20 rounded-xl border border-purple-200/80 dark:border-purple-900/50">
+                  <div className="flex items-center justify-between text-purple-700 dark:text-purple-400 text-[10px] font-bold mb-0.5">
+                    <span>خصومات الشهر</span>
+                    <BadgePercent className="w-3.5 h-3.5 text-purple-600 dark:text-purple-400 shrink-0" />
+                  </div>
+                  <div className="flex items-baseline justify-between gap-2">
+                    <span className="font-black font-mono-num text-purple-700 dark:text-purple-300 text-xs sm:text-sm whitespace-nowrap">
+                      {formatCurrency(month.discountsTotal, currency)}
+                    </span>
+                    <span className="text-[10px] text-purple-600/90 dark:text-purple-400/90 font-mono-num font-bold whitespace-nowrap">
+                      {month.discountsCount} عملية خصم خلال الشهر
+                    </span>
+                  </div>
                 </div>
               </div>
 

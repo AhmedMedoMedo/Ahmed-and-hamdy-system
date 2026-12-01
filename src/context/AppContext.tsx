@@ -2004,6 +2004,63 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     return Object.values(merchantBalances).filter(b => b.currentDebt > 0).length;
   }, [merchantBalances]);
 
+  // Helper to compute total discount amount & count for a given monthKey
+  const computeMonthDiscounts = useCallback((mKey: string) => {
+    let total = 0;
+    let count = 0;
+
+    invoices.forEach(inv => {
+      const invMonth = inv.monthKey || getMonthKeyFromDate(inv.date);
+      if (invMonth !== mKey) return;
+      const invAny = inv as Invoice & { discountAmount?: number };
+      const invDiscount = Math.max(0, Number(inv.discount ?? invAny.discountAmount ?? 0) || 0);
+      if (invDiscount > 0) {
+        total += invDiscount;
+        count += 1;
+      }
+    });
+
+    payments.forEach(pay => {
+      const payMonth = pay.monthKey || getMonthKeyFromDate(pay.date);
+      if (payMonth !== mKey) return;
+      const payAny = pay as Payment & {
+        discount?: number;
+        discountAmount?: number;
+        type?: string;
+        category?: string;
+      };
+      const isDiscountRecord = Boolean(
+        pay.isDiscount || payAny.type === 'discount' || payAny.category === 'discount'
+      );
+
+      if (isDiscountRecord) {
+        const amt = Math.max(0, Number(pay.amount || 0) || 0);
+        if (amt > 0) {
+          total += amt;
+          count += 1;
+        }
+      } else {
+        const subDiscount = Math.max(0, Number(payAny.discount ?? payAny.discountAmount ?? 0) || 0);
+        if (subDiscount > 0) {
+          const hasDedicatedDiscountRecord = payments.some(
+            other =>
+              other.id !== pay.id &&
+              other.isDiscount &&
+              other.merchantId === pay.merchantId &&
+              other.date === pay.date &&
+              Math.abs(Number(other.amount || 0) - subDiscount) < 0.001
+          );
+          if (!hasDedicatedDiscountRecord) {
+            total += subDiscount;
+            count += 1;
+          }
+        }
+      }
+    });
+
+    return { discountsTotal: total, discountsCount: count };
+  }, [invoices, payments]);
+
   // Current Month Summary with Zero Reset & Carried Balances & Expenses Deduction
   const currentMonthSummary = useMemo<MonthSummary>(() => {
     // 1. Invoices in selected month (for sales statistics)
@@ -2039,6 +2096,8 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       0
     );
 
+    const { discountsTotal, discountsCount } = computeMonthDiscounts(selectedMonth);
+
     return {
       monthKey: selectedMonth,
       monthName: formatMonthName(selectedMonth),
@@ -2049,11 +2108,13 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       netMonthMovement,
       carriedForwardDebt,
       endingDebt,
+      discountsTotal,
+      discountsCount,
       invoicesCount: monthInvs.length,
       paymentsCount: monthPays.length,
       expensesCount: monthExps.length,
     };
-  }, [invoices, payments, expenses, merchantBalances, selectedMonth]);
+  }, [invoices, payments, expenses, merchantBalances, selectedMonth, computeMonthDiscounts]);
 
   // All Months Archive
   const allMonthsArchive = useMemo<MonthSummary[]>(() => {
@@ -2125,6 +2186,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
       const carried = Object.values(priorByMerchant).reduce((sum, bal) => sum + Math.max(0, bal), 0);
       const ending = Object.values(throughByMerchant).reduce((sum, bal) => sum + Math.max(0, bal), 0);
+      const { discountsTotal, discountsCount } = computeMonthDiscounts(mKey);
 
       return {
         monthKey: mKey,
@@ -2136,12 +2198,14 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         netMonthMovement: sales - collections,
         carriedForwardDebt: carried,
         endingDebt: ending,
+        discountsTotal,
+        discountsCount,
         invoicesCount: mInvs.length,
         paymentsCount: mPays.length,
         expensesCount: mExps.length,
       };
     });
-  }, [merchants, invoices, payments, orders, expenses, selectedMonth]);
+  }, [merchants, invoices, payments, orders, expenses, selectedMonth, computeMonthDiscounts]);
 
   // Personal finance statistics
   const personalStats = useMemo(() => {
