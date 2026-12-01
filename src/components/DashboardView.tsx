@@ -318,6 +318,16 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
     return Object.values(merchantBalances).reduce((sum, b) => sum + Math.max(0, b.currentDebt), 0);
   }, [merchantBalances]);
 
+  // Carried forward debt prior to selected month (positive merchant balances only)
+  const carriedForwardStats = useMemo(() => {
+    const debtorsBeforeMonth = Object.values(merchantBalances).filter(b => b.carriedDebt > 0);
+    const totalCarriedDebt = debtorsBeforeMonth.reduce((sum, b) => sum + b.carriedDebt, 0);
+    return {
+      totalCarriedDebt,
+      debtorCount: debtorsBeforeMonth.length,
+    };
+  }, [merchantBalances]);
+
   // Combined Operations (Invoices + Payments + Expenses/Withdrawals + Work Orders)
   const allCombinedOperations = useMemo(() => {
     const invOps = invoices.map(inv => {
@@ -863,10 +873,10 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                 <Clock className="w-3.5 h-3.5 text-amber-600 dark:text-amber-400" />
               </div>
               <div className="text-base sm:text-lg font-black text-amber-700 dark:text-amber-400 font-mono-num">
-                {formatCurrency(currentMonthSummary.carriedForwardDebt, currency)}
+                {formatCurrency(carriedForwardStats.totalCarriedDebt, currency)}
               </div>
               <div className="text-[10px] text-slate-500 dark:text-slate-400 mt-0.5 font-bold font-mono-num flex items-center gap-1">
-                <span>{Object.values(merchantBalances).filter(b => b.carriedDebt > 0).length}</span>
+                <span>{carriedForwardStats.debtorCount}</span>
                 <span>تاجر مرحل عليه دين</span>
               </div>
             </>

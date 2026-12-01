@@ -2006,14 +2006,14 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
   // Current Month Summary with Zero Reset & Carried Balances & Expenses Deduction
   const currentMonthSummary = useMemo<MonthSummary>(() => {
-    // 1. Invoices in selected month
+    // 1. Invoices in selected month (for sales statistics)
     const monthInvs = invoices.filter(inv => {
       const m = inv.monthKey || getMonthKeyFromDate(inv.date);
       return m === selectedMonth && !inv.excludeFromStats;
     });
     const newSales = monthInvs.reduce((sum, inv) => sum + (inv.total || 0), 0);
 
-    // 2. Payments in selected month
+    // 2. Payments in selected month (for collections statistics)
     const monthPays = payments.filter(pay => {
       const m = pay.monthKey || getMonthKeyFromDate(pay.date);
       return m === selectedMonth && !pay.excludeFromStats;
@@ -2028,22 +2028,16 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     const newExpenses = monthExps.reduce((sum, exp) => sum + (exp.amount || 0), 0);
     const netCollections = newCollections - newExpenses;
 
-    // 4. Transactions prior to selected month
-    const priorInvs = invoices.filter(inv => {
-      const m = inv.monthKey || getMonthKeyFromDate(inv.date);
-      return m < selectedMonth && !inv.excludeFromStats;
-    });
-    const priorSales = priorInvs.reduce((sum, inv) => sum + (inv.total || 0), 0);
-
-    const priorPays = payments.filter(pay => {
-      const m = pay.monthKey || getMonthKeyFromDate(pay.date);
-      return m < selectedMonth && !pay.excludeFromStats;
-    });
-    const priorCollections = priorPays.reduce((sum, pay) => sum + (pay.amount || 0), 0);
-
-    const carriedForwardDebt = priorSales - priorCollections;
+    // 4. Carried forward debt & ending debt unified with merchantBalances (sum of positive merchant balances only)
+    const carriedForwardDebt = Object.values(merchantBalances).reduce(
+      (sum, b) => sum + Math.max(0, b.carriedDebt),
+      0
+    );
     const netMonthMovement = newSales - newCollections;
-    const endingDebt = carriedForwardDebt + netMonthMovement;
+    const endingDebt = Object.values(merchantBalances).reduce(
+      (sum, b) => sum + Math.max(0, b.carriedDebt + b.monthInvoiced - b.monthPaid),
+      0
+    );
 
     return {
       monthKey: selectedMonth,
@@ -2059,7 +2053,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       paymentsCount: monthPays.length,
       expensesCount: monthExps.length,
     };
-  }, [invoices, payments, expenses, selectedMonth]);
+  }, [invoices, payments, expenses, merchantBalances, selectedMonth]);
 
   // All Months Archive
   const allMonthsArchive = useMemo<MonthSummary[]>(() => {
@@ -2072,6 +2066,25 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
     const sortedMonths = Array.from(monthSet).filter(Boolean).sort().reverse();
 
+    const findCanonicalIdForArchive = (targetId?: string, targetName?: string): string => {
+      if (targetId && merchants.some(m => m.id === targetId)) {
+        return targetId;
+      }
+      if (targetName && targetName.trim()) {
+        const foundByName = merchants.find(m => m.name.trim().toLowerCase() === targetName.trim().toLowerCase());
+        if (foundByName) return foundByName.id;
+      }
+      if (targetId && targetId.trim()) {
+        const foundByName = merchants.find(m => m.name.trim().toLowerCase() === targetId.trim().toLowerCase());
+        if (foundByName) return foundByName.id;
+      }
+      return targetId || targetName || 'unknown_merchant';
+    };
+
+    const unbilledOrders = orders.filter(
+      ord => !invoices.some(inv => inv.orderId === ord.id || (inv.notes && inv.notes.includes(ord.orderNumber)))
+    );
+
     return sortedMonths.map(mKey => {
       const mInvs = invoices.filter(inv => (inv.monthKey || getMonthKeyFromDate(inv.date)) === mKey && !inv.excludeFromStats);
       const mPays = payments.filter(pay => (pay.monthKey || getMonthKeyFromDate(pay.date)) === mKey && !pay.excludeFromStats);
@@ -2081,10 +2094,37 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       const collections = mPays.reduce((s, p) => s + (p.amount || 0), 0);
       const exps = mExps.reduce((s, e) => s + (e.amount || 0), 0);
 
-      // Prior debt
-      const priorInvs = invoices.filter(inv => (inv.monthKey || getMonthKeyFromDate(inv.date)) < mKey && !inv.excludeFromStats);
-      const priorPays = payments.filter(pay => (pay.monthKey || getMonthKeyFromDate(pay.date)) < mKey && !pay.excludeFromStats);
-      const carried = priorInvs.reduce((s, i) => s + (i.total || 0), 0) - priorPays.reduce((s, p) => s + (p.amount || 0), 0);
+      // Prior & ending positive merchant debts using exact same rules as merchantBalances
+      const priorByMerchant: Record<string, number> = {};
+      const throughByMerchant: Record<string, number> = {};
+
+      invoices.forEach(inv => {
+        const m = inv.monthKey || getMonthKeyFromDate(inv.date);
+        const cid = findCanonicalIdForArchive(inv.merchantId, inv.merchantName);
+        if (m < mKey) priorByMerchant[cid] = (priorByMerchant[cid] || 0) + (inv.total || 0);
+        if (m <= mKey) throughByMerchant[cid] = (throughByMerchant[cid] || 0) + (inv.total || 0);
+      });
+
+      payments.forEach(pay => {
+        const m = pay.monthKey || getMonthKeyFromDate(pay.date);
+        const cid = findCanonicalIdForArchive(pay.merchantId, pay.merchantName);
+        if (m < mKey) priorByMerchant[cid] = (priorByMerchant[cid] || 0) - (pay.amount || 0);
+        if (m <= mKey) throughByMerchant[cid] = (throughByMerchant[cid] || 0) - (pay.amount || 0);
+      });
+
+      unbilledOrders.forEach(ord => {
+        const orderDebt = ord.status === 'delivered'
+          ? (ord.deliveredTotalAmount || ord.totalEstimatedAmount || 0)
+          : (ord.deliveredTotalAmount || 0);
+        if (orderDebt <= 0) return;
+        const m = ord.monthKey || getMonthKeyFromDate(ord.date);
+        const cid = findCanonicalIdForArchive(ord.merchantId, ord.merchantName);
+        if (m < mKey) priorByMerchant[cid] = (priorByMerchant[cid] || 0) + orderDebt;
+        if (m <= mKey) throughByMerchant[cid] = (throughByMerchant[cid] || 0) + orderDebt;
+      });
+
+      const carried = Object.values(priorByMerchant).reduce((sum, bal) => sum + Math.max(0, bal), 0);
+      const ending = Object.values(throughByMerchant).reduce((sum, bal) => sum + Math.max(0, bal), 0);
 
       return {
         monthKey: mKey,
@@ -2095,13 +2135,13 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         netCollections: collections - exps,
         netMonthMovement: sales - collections,
         carriedForwardDebt: carried,
-        endingDebt: carried + (sales - collections),
+        endingDebt: ending,
         invoicesCount: mInvs.length,
         paymentsCount: mPays.length,
         expensesCount: mExps.length,
       };
     });
-  }, [invoices, payments, expenses, selectedMonth]);
+  }, [merchants, invoices, payments, orders, expenses, selectedMonth]);
 
   // Personal finance statistics
   const personalStats = useMemo(() => {
