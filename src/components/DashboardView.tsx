@@ -32,7 +32,8 @@ import {
   ArrowDownCircle,
   Coins,
   Search,
-  Wallet
+  Wallet,
+  BadgePercent
 } from 'lucide-react';
 
 interface DashboardViewProps {
@@ -259,6 +260,9 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
   const [depositAmount, setDepositAmount] = useState('');
   const [depositNotes, setDepositNotes] = useState('');
 
+  // Monthly Discounts details modal state
+  const [showDiscountsModal, setShowDiscountsModal] = useState(false);
+
   // Handle saving general cash deposit
   const handleSaveDeposit = async (e?: React.FormEvent) => {
     if (e) e.preventDefault();
@@ -327,6 +331,103 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
       debtorCount: debtorsBeforeMonth.length,
     };
   }, [merchantBalances]);
+
+  // Monthly Discounts granted to merchants in the selected month (from invoices & discount payments)
+  const monthlyDiscountsDetails = useMemo(() => {
+    interface DiscountDetailItem {
+      id: string;
+      merchantId: string;
+      merchantName: string;
+      amount: number;
+      date: string;
+      createdAt: string;
+      reference: string;
+      notes: string;
+      typeLabel: 'خصم على فاتورة' | 'خصم عند التحصيل';
+    }
+
+    const items: DiscountDetailItem[] = [];
+
+    invoices.forEach((inv) => {
+      const mKey = inv.monthKey || getMonthKeyFromDate(inv.date);
+      if (mKey !== selectedMonth) return;
+      const invAny = inv as Invoice & { discountAmount?: number };
+      const invDiscount = Math.max(0, Number(inv.discount ?? invAny.discountAmount ?? 0) || 0);
+      if (invDiscount > 0) {
+        items.push({
+          id: `inv_${inv.id}`,
+          merchantId: inv.merchantId || '',
+          merchantName: inv.merchantName || 'تاجر غير محدد',
+          amount: invDiscount,
+          date: inv.date || '',
+          createdAt: inv.createdAt || inv.date || '',
+          reference: inv.invoiceNumber ? `فاتورة #${inv.invoiceNumber}` : '',
+          notes: inv.notes || '',
+          typeLabel: 'خصم على فاتورة',
+        });
+      }
+    });
+
+    payments.forEach((pay) => {
+      const mKey = pay.monthKey || getMonthKeyFromDate(pay.date);
+      if (mKey !== selectedMonth) return;
+      const payAny = pay as Payment & {
+        discount?: number;
+        discountAmount?: number;
+        type?: string;
+        category?: string;
+      };
+      const isDiscountRecord = Boolean(
+        pay.isDiscount || payAny.type === 'discount' || payAny.category === 'discount'
+      );
+
+      let discountAmt = 0;
+      if (isDiscountRecord) {
+        discountAmt = Math.max(0, Number(pay.amount || 0) || 0);
+      } else {
+        const subDiscount = Math.max(0, Number(payAny.discount ?? payAny.discountAmount ?? 0) || 0);
+        if (subDiscount > 0) {
+          const hasDedicatedDiscountRecord = payments.some(
+            (other) =>
+              other.id !== pay.id &&
+              other.isDiscount &&
+              other.merchantId === pay.merchantId &&
+              other.date === pay.date &&
+              Math.abs(Number(other.amount || 0) - subDiscount) < 0.001
+          );
+          if (!hasDedicatedDiscountRecord) {
+            discountAmt = subDiscount;
+          }
+        }
+      }
+
+      if (discountAmt > 0) {
+        items.push({
+          id: `pay_${pay.id}`,
+          merchantId: pay.merchantId || '',
+          merchantName: pay.merchantName || 'تاجر غير محدد',
+          amount: discountAmt,
+          date: pay.date || '',
+          createdAt: pay.createdAt || pay.date || '',
+          reference: pay.receiptNumber ? `سند #${pay.receiptNumber}` : '',
+          notes: pay.notes || '',
+          typeLabel: 'خصم عند التحصيل',
+        });
+      }
+    });
+
+    return items.sort((a, b) => {
+      const dateCmp = (b.date || '').localeCompare(a.date || '');
+      if (dateCmp !== 0) return dateCmp;
+      return (b.createdAt || '').localeCompare(a.createdAt || '');
+    });
+  }, [invoices, payments, selectedMonth]);
+
+  const monthlyDiscountsTotal = useMemo(
+    () => monthlyDiscountsDetails.reduce((sum, item) => sum + item.amount, 0),
+    [monthlyDiscountsDetails]
+  );
+  const monthlyDiscountsCount = monthlyDiscountsDetails.length;
 
   // Combined Operations (Invoices + Payments + Expenses/Withdrawals + Work Orders)
   const allCombinedOperations = useMemo(() => {
@@ -930,6 +1031,37 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
           <div className="text-[10px] text-rose-600 dark:text-rose-400 mt-0.5 font-bold font-mono-num flex items-center gap-1">
             <span>{sortedDebtors.length}</span>
             <span>تاجر عليه دين مطلوب حالياً</span>
+          </div>
+        </div>
+
+        {/* Card 7: Monthly Discounts granted to merchants in selectedMonth (Interactive) */}
+        <div
+          onClick={() => setShowDiscountsModal(true)}
+          role="button"
+          tabIndex={0}
+          onKeyDown={(e) => {
+            if (e.key === 'Enter' || e.key === ' ') {
+              e.preventDefault();
+              setShowDiscountsModal(true);
+            }
+          }}
+          className="col-span-2 bg-white dark:bg-slate-900 rounded-2xl p-3 border border-purple-200/80 dark:border-purple-900/50 bg-purple-50/20 dark:bg-purple-950/20 shadow-2xs cursor-pointer hover:opacity-90 hover:border-purple-400 dark:hover:border-purple-700 active:scale-[0.99] transition-all"
+        >
+          <div className="flex items-center justify-between text-purple-700 dark:text-purple-400 text-xs mb-1 font-bold">
+            <span className="truncate">خصومات الشهر</span>
+            <BadgePercent className="w-3.5 h-3.5 text-purple-600 dark:text-purple-400 shrink-0" />
+          </div>
+          <div className="text-base sm:text-lg font-black text-purple-700 dark:text-purple-300 font-mono-num whitespace-nowrap">
+            {formatCurrency(monthlyDiscountsTotal, currency)}
+          </div>
+          <div className="mt-1 flex items-center justify-between gap-2 text-[10px] font-bold">
+            <div className="text-purple-600 dark:text-purple-400 font-mono-num flex items-center gap-1 whitespace-nowrap">
+              <span>{monthlyDiscountsCount}</span>
+              <span>عملية خصم خلال الشهر</span>
+            </div>
+            <span className="text-purple-600/90 dark:text-purple-300/90 whitespace-nowrap shrink-0">
+              اضغط لعرض التجار ↗
+            </span>
           </div>
         </div>
 
@@ -1816,6 +1948,142 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                 </button>
               </div>
             </form>
+          </div>
+        </div>
+      )}
+
+      {/* Modal for Monthly Discounts Details */}
+      {showDiscountsModal && (
+        <div
+          onClick={(e) => {
+            if (e.target === e.currentTarget) setShowDiscountsModal(false);
+          }}
+          className="fixed inset-0 bg-black/70 backdrop-blur-sm z-50 flex items-center justify-center p-4 animate-in fade-in duration-150"
+        >
+          <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl w-full max-w-md max-h-[80vh] flex flex-col shadow-2xl overflow-hidden text-slate-900 dark:text-white">
+            {/* Header */}
+            <div className="p-4 border-b border-slate-100 dark:border-slate-800 shrink-0 space-y-3">
+              <div className="flex items-center justify-between gap-2">
+                <div className="flex items-center gap-2.5 min-w-0">
+                  <div className="w-9 h-9 rounded-xl bg-purple-50 dark:bg-purple-950/60 text-purple-600 dark:text-purple-400 flex items-center justify-center shrink-0">
+                    <BadgePercent className="w-5 h-5" />
+                  </div>
+                  <div className="min-w-0">
+                    <h3 className="font-bold text-sm sm:text-base text-slate-900 dark:text-white truncate">
+                      التجار الحاصلون على خصم
+                    </h3>
+                    <p className="text-[11px] font-semibold text-purple-600 dark:text-purple-400">
+                      شهر {currentMonthSummary.monthName}
+                    </p>
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setShowDiscountsModal(false)}
+                  className="p-1.5 text-slate-400 hover:text-slate-600 dark:hover:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 rounded-xl transition-colors shrink-0"
+                  aria-label="إغلاق"
+                >
+                  <X className="w-5 h-5" />
+                </button>
+              </div>
+
+              {/* Summary Strip */}
+              <div className="grid grid-cols-2 gap-2 bg-slate-50 dark:bg-slate-800/80 border border-slate-200/70 dark:border-slate-700/70 rounded-xl p-2.5">
+                <div>
+                  <span className="block text-[10px] text-slate-500 dark:text-slate-400 font-semibold">
+                    إجمالي الخصومات
+                  </span>
+                  <span className="text-sm font-black text-amber-600 dark:text-amber-400 font-mono-num">
+                    {formatCurrency(monthlyDiscountsTotal, currency)}
+                  </span>
+                </div>
+                <div className="text-left">
+                  <span className="block text-[10px] text-slate-500 dark:text-slate-400 font-semibold">
+                    عدد العمليات
+                  </span>
+                  <span className="text-sm font-black text-purple-700 dark:text-purple-300 font-mono-num">
+                    {monthlyDiscountsCount} عملية
+                  </span>
+                </div>
+              </div>
+            </div>
+
+            {/* Scrollable Body */}
+            <div className="flex-1 overflow-y-auto overscroll-contain p-3 sm:p-4 space-y-2.5">
+              {monthlyDiscountsDetails.length === 0 ? (
+                <div className="py-10 px-4 text-center space-y-2">
+                  <div className="w-12 h-12 rounded-2xl bg-slate-100 dark:bg-slate-800 text-slate-400 dark:text-slate-500 flex items-center justify-center mx-auto">
+                    <BadgePercent className="w-6 h-6" />
+                  </div>
+                  <p className="text-xs sm:text-sm font-bold text-slate-500 dark:text-slate-400">
+                    لا توجد خصومات مسجلة لأي تاجر خلال هذا الشهر
+                  </p>
+                </div>
+              ) : (
+                monthlyDiscountsDetails.map((item) => (
+                  <div
+                    key={item.id}
+                    className="bg-slate-50 dark:bg-slate-800/60 border border-slate-200/80 dark:border-slate-700/70 rounded-xl p-3 space-y-2"
+                  >
+                    <div className="flex items-start justify-between gap-2">
+                      <div className="min-w-0 flex-1">
+                        {item.merchantId && item.merchantId !== 'general_deposit' ? (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setShowDiscountsModal(false);
+                              onSelectMerchant(item.merchantId);
+                            }}
+                            className="font-extrabold text-xs sm:text-sm text-slate-900 dark:text-white hover:text-purple-600 dark:hover:text-purple-400 transition-colors text-right truncate block max-w-full"
+                          >
+                            {item.merchantName}
+                          </button>
+                        ) : (
+                          <span className="font-extrabold text-xs sm:text-sm text-slate-900 dark:text-white truncate block">
+                            {item.merchantName}
+                          </span>
+                        )}
+                      </div>
+                      <span className="text-sm font-black text-amber-600 dark:text-amber-400 font-mono-num whitespace-nowrap shrink-0" dir="ltr">
+                        - {formatCurrency(item.amount, currency)}
+                      </span>
+                    </div>
+
+                    <div className="flex flex-wrap items-center justify-between gap-1.5 text-[11px]">
+                      <span
+                        className={`px-2 py-0.5 rounded-md font-bold text-[10px] ${
+                          item.typeLabel === 'خصم على فاتورة'
+                            ? 'bg-blue-100 text-blue-700 dark:bg-blue-950/70 dark:text-blue-300'
+                            : 'bg-purple-100 text-purple-700 dark:bg-purple-950/70 dark:text-purple-300'
+                        }`}
+                      >
+                        {item.typeLabel}
+                      </span>
+
+                      <div className="flex items-center gap-2 text-slate-500 dark:text-slate-400 font-mono-num">
+                        {item.reference && (
+                          <span className="font-bold text-slate-600 dark:text-slate-300">
+                            {item.reference}
+                          </span>
+                        )}
+                        {item.date && (
+                          <span className="flex items-center gap-1">
+                            <Calendar className="w-3 h-3" />
+                            <span>{formatDateArabic(item.date)}</span>
+                          </span>
+                        )}
+                      </div>
+                    </div>
+
+                    {item.notes && (
+                      <p className="text-[11px] text-slate-600 dark:text-slate-300 bg-white dark:bg-slate-900/70 border border-slate-200/60 dark:border-slate-700/50 rounded-lg px-2.5 py-1.5 leading-relaxed">
+                        {item.notes}
+                      </p>
+                    )}
+                  </div>
+                ))
+              )}
+            </div>
           </div>
         </div>
       )}
