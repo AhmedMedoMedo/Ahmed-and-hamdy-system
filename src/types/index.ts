@@ -79,6 +79,9 @@ export interface Payment {
   receiptNumber?: string;
   excludeFromStats?: boolean; // استبعاد من إحصائيات الخزينة والتحصيلات (تسجيل في كشف الحساب فقط)
   isDiscount?: boolean;       // خصم مسموح به للتاجر (لا يُضاف للخزينة ويُخصم من دين التاجر)
+  createdBy?: string;
+  userName?: string;
+  operatorName?: string;
   isDeleted?: boolean;
   deletedAt?: string;
   createdAt: string;

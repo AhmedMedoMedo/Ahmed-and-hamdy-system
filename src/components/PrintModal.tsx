@@ -39,7 +39,17 @@ export const PrintModal: React.FC<PrintModalProps> = ({
   balanceAfter,
   onClose,
 }) => {
-  const { merchantBalances, storeName, currency, merchants, invoices, payments, showToast } = useApp();
+  const {
+    merchantBalances,
+    storeName,
+    currency,
+    merchants,
+    invoices,
+    payments,
+    orders,
+    systemLogs,
+    showToast,
+  } = useApp();
   const { role, tenantData } = useAuth();
 
   const resolvedTenant = useMemo<TenantData | null>(() => {
@@ -133,21 +143,149 @@ export const PrintModal: React.FC<PrintModalProps> = ({
 
   const invoiceOperatorName = useMemo(() => {
     if (!effectiveInvoice) return '';
-    const invAny = effectiveInvoice as Invoice & {
-      createdBy?: string;
-      userName?: string;
-      operator?: string;
-      operatorName?: string;
+
+    const cleanValidName = (val: unknown): string => {
+      if (typeof val !== 'string') return '';
+      const trimmed = val.trim();
+      if (
+        !trimmed ||
+        trimmed === 'مستخدم غير معروف' ||
+        trimmed === 'undefined' ||
+        trimmed === 'null'
+      ) {
+        return '';
+      }
+      return trimmed;
     };
-    const rawName = (
-      invAny.createdBy ||
-      invAny.userName ||
-      invAny.operator ||
-      invAny.operatorName ||
-      ''
-    ).trim();
-    return rawName && rawName !== 'مستخدم غير معروف' ? rawName : '';
-  }, [effectiveInvoice]);
+
+    const extractFromRecord = (rec: unknown): string => {
+      if (!rec || typeof rec !== 'object') return '';
+      const r = rec as Record<string, unknown>;
+      return (
+        cleanValidName(r.createdBy) ||
+        cleanValidName(r.userName) ||
+        cleanValidName(r.author) ||
+        cleanValidName(r.staffName) ||
+        cleanValidName(r.employeeName) ||
+        cleanValidName(r.operator) ||
+        cleanValidName(r.operatorName) ||
+        cleanValidName(r.performedBy)
+      );
+    };
+
+    // 1. Direct fields on the invoice object
+    const directName = extractFromRecord(effectiveInvoice);
+    if (directName) return directName;
+
+    // 2. Linked payment or work order records
+    const linkedPayments = payments.filter((p) => {
+      if (p.invoiceId && p.invoiceId === effectiveInvoice.id) return true;
+      if (
+        effectiveInvoice.invoiceNumber &&
+        p.notes &&
+        p.notes.includes(effectiveInvoice.invoiceNumber)
+      ) {
+        return true;
+      }
+      return false;
+    });
+    for (const lp of linkedPayments) {
+      const payCreator = extractFromRecord(lp);
+      if (payCreator) return payCreator;
+    }
+
+    if (effectiveInvoice.orderId) {
+      const linkedOrder = orders.find((o) => o.id === effectiveInvoice.orderId);
+      const orderCreator = extractFromRecord(linkedOrder);
+      if (orderCreator) return orderCreator;
+    }
+
+    // 3. Smart lookup in activity / systemLogs
+    const invNum = (effectiveInvoice.invoiceNumber || '').trim();
+    const invId = (effectiveInvoice.id || '').trim();
+    const invMerchant = (effectiveInvoice.merchantName || '').trim();
+    const invTotalStr = String(effectiveInvoice.total ?? '');
+    const invCreatedTs = effectiveInvoice.createdAt
+      ? new Date(effectiveInvoice.createdAt).getTime()
+      : NaN;
+    const invDatePrefix = (effectiveInvoice.date || '').slice(0, 10);
+
+    const linkedOrderObj = effectiveInvoice.orderId
+      ? orders.find((o) => o.id === effectiveInvoice.orderId)
+      : undefined;
+    const ordNum = (linkedOrderObj?.orderNumber || '').trim();
+
+    const invoiceLogs = systemLogs.filter((log) => {
+      const t = (log.target || '').trim();
+      return (
+        t === 'فاتورة' ||
+        t === 'تسليم طلب' ||
+        t.includes('فاتورة') ||
+        (log.details || '').includes('فاتورة')
+      );
+    });
+
+    // Prefer 'add' logs first, then 'edit' logs
+    const sortedLogs = [...invoiceLogs].sort((a, b) => {
+      if (a.action === 'add' && b.action !== 'add') return -1;
+      if (a.action !== 'add' && b.action === 'add') return 1;
+      return 0;
+    });
+
+    // 3a. Match by invoiceNumber or invoiceId or linked orderNumber
+    for (const log of sortedLogs) {
+      const details = log.details || '';
+      const matchedRef =
+        (invNum && details.includes(invNum)) ||
+        (invId && details.includes(invId)) ||
+        (ordNum && details.includes(ordNum));
+      if (matchedRef) {
+        const logCreator = extractFromRecord(log);
+        if (logCreator) return logCreator;
+      }
+    }
+
+    // 3b. Match by timestamp proximity + merchantName + amount
+    for (const log of sortedLogs) {
+      const details = log.details || '';
+      const hasMerchant = invMerchant ? details.includes(invMerchant) : false;
+      const hasAmount = invTotalStr ? details.includes(invTotalStr) : false;
+
+      let closeInTime = false;
+      if (!Number.isNaN(invCreatedTs) && log.timestamp) {
+        const logTs = new Date(log.timestamp).getTime();
+        if (!Number.isNaN(logTs) && Math.abs(logTs - invCreatedTs) <= 120_000) {
+          closeInTime = true;
+        }
+      } else if (invDatePrefix && log.timestamp && log.timestamp.slice(0, 10) === invDatePrefix) {
+        closeInTime = true;
+      }
+
+      if ((hasMerchant && hasAmount && closeInTime) || (hasMerchant && closeInTime)) {
+        const logCreator = extractFromRecord(log);
+        if (logCreator) return logCreator;
+      }
+    }
+
+    // 3c. Match any payment log referencing the same invoiceNumber/merchant + timestamp
+    for (const log of systemLogs) {
+      const details = log.details || '';
+      if (invNum && details.includes(invNum)) {
+        const logCreator = extractFromRecord(log);
+        if (logCreator) return logCreator;
+      }
+    }
+
+    // 4. Single registered operator fallback if only one unique valid user exists in logs
+    const distinctUsers = Array.from(
+      new Set(systemLogs.map((l) => extractFromRecord(l)).filter(Boolean))
+    );
+    if (distinctUsers.length === 1) {
+      return distinctUsers[0];
+    }
+
+    return '';
+  }, [effectiveInvoice, payments, orders, systemLogs]);
 
   // Unified chronological ledger transactions for merchant statement with running balance
   const allTransactions = useMemo(() => {

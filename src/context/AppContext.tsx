@@ -801,11 +801,11 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     });
     unsubs.push(unsubStoreSettings);
 
-    // Real-time System Logs Subscription (last 100 entries sorted descending, isolated per tenant)
+    // Real-time System Logs Subscription (last 500 entries sorted descending, isolated per tenant)
     const logsQuery = query(
       getStoreCollectionRef(db, 'system_logs', SHARED_STORE_ID),
       orderBy('timestamp', 'desc'),
-      limit(100)
+      limit(500)
     );
     const unsubLogs = onSnapshot(logsQuery, (snap) => {
       const logs: SystemLog[] = [];
@@ -1360,6 +1360,17 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       const now = new Date().toISOString();
       const id = data.id || `pay_${Date.now()}_${Math.random().toString(36).substring(2, 7)}`;
       const monthKey = data.monthKey || getMonthKeyFromDate(data.date);
+      const existingPayment = data.id ? payments.find(item => item.id === data.id) : undefined;
+      const cleanDeviceUser = (currentUserName || '').trim();
+      const activeSession = getActiveTenantSession();
+      const activeOperatorName =
+        (cleanDeviceUser && cleanDeviceUser !== 'مستخدم غير معروف' ? cleanDeviceUser : '') ||
+        (activeSession.isTenant && activeSession.tenantName ? activeSession.tenantName.trim() : '') ||
+        (currentUser?.displayName ? currentUser.displayName.trim() : '');
+      const resolvedCreatedBy =
+        data.createdBy?.trim() ||
+        existingPayment?.createdBy?.trim() ||
+        activeOperatorName;
 
       const record: Payment = {
         id,
@@ -1374,6 +1385,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         receiptNumber: data.receiptNumber || `سند-${Date.now().toString().slice(-4)}`,
         excludeFromStats: data.excludeFromStats !== undefined ? Boolean(data.excludeFromStats) : false,
         ...(data.isDiscount ? { isDiscount: true } : {}),
+        ...(resolvedCreatedBy ? { createdBy: resolvedCreatedBy } : {}),
         createdAt: (data as any).createdAt || now,
         updatedAt: now,
       };
