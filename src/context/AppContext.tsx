@@ -1445,6 +1445,17 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       const id = data.id || `exp_${Date.now()}_${Math.random().toString(36).substring(2, 7)}`;
       const monthKey = data.monthKey || getMonthKeyFromDate(data.date);
       const isEdit = Boolean(data.id);
+      const existingExpense = data.id ? expenses.find(item => item.id === data.id) : undefined;
+      const cleanDeviceUser = (currentUserName || '').trim();
+      const activeSession = getActiveTenantSession();
+      const activeOperatorName =
+        (cleanDeviceUser && cleanDeviceUser !== 'مستخدم غير معروف' ? cleanDeviceUser : '') ||
+        (activeSession.isTenant && activeSession.tenantName ? activeSession.tenantName.trim() : '') ||
+        (currentUser?.displayName ? currentUser.displayName.trim() : '');
+      const resolvedCreatedBy =
+        data.createdBy?.trim() ||
+        existingExpense?.createdBy?.trim() ||
+        activeOperatorName;
 
       const record: Expense = {
         id,
@@ -1455,6 +1466,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         monthKey,
         paymentMethod: data.paymentMethod || 'كاش',
         notes: data.notes ? data.notes.trim() : '',
+        ...(resolvedCreatedBy ? { createdBy: resolvedCreatedBy } : {}),
         createdAt: (data as any).createdAt || now,
         updatedAt: now,
       };
@@ -1812,6 +1824,17 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       const id = data.id || `pt_${Date.now()}_${Math.random().toString(36).substring(2, 7)}`;
       const monthKey = data.monthKey || getMonthKeyFromDate(data.date);
       const isEdit = Boolean(data.id && personalTransactions.some(item => item.id === data.id));
+      const existingPt = data.id ? personalTransactions.find(item => item.id === data.id) : undefined;
+      const cleanDeviceUser = (currentUserName || '').trim();
+      const activeSession = getActiveTenantSession();
+      const activeOperatorName =
+        (cleanDeviceUser && cleanDeviceUser !== 'مستخدم غير معروف' ? cleanDeviceUser : '') ||
+        (activeSession.isTenant && activeSession.tenantName ? activeSession.tenantName.trim() : '') ||
+        (currentUser?.displayName ? currentUser.displayName.trim() : '');
+      const resolvedCreatedBy =
+        data.createdBy?.trim() ||
+        existingPt?.createdBy?.trim() ||
+        activeOperatorName;
 
       const record: PersonalTransaction = {
         id,
@@ -1822,6 +1845,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         date: data.date,
         monthKey,
         notes: data.notes || '',
+        ...(resolvedCreatedBy ? { createdBy: resolvedCreatedBy } : {}),
         createdAt: (data as any).createdAt || now,
         updatedAt: now,
       };

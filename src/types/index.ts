@@ -144,6 +144,9 @@ export interface PersonalTransaction {
   monthKey: string;     // YYYY-MM
   notes?: string;
   excludeFromStats?: boolean;
+  createdBy?: string;
+  userName?: string;
+  operatorName?: string;
   isDeleted?: boolean;
   deletedAt?: string;
   createdAt: string;
@@ -184,6 +187,9 @@ export interface Expense {
   paymentMethod: PaymentMethod;
   notes?: string;
   excludeFromStats?: boolean;
+  createdBy?: string;
+  userName?: string;
+  operatorName?: string;
   isDeleted?: boolean;
   deletedAt?: string;
   createdAt: string;
@@ -261,6 +267,8 @@ export interface MerchantStatementPrintData {
   payments: Payment[];
   transactions: MerchantStatementTransaction[];
   generatedAt?: string;
+  generatedBy?: string;
+  createdBy?: string;
 }
 
 export interface SystemLog {

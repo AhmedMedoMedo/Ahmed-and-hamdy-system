@@ -48,6 +48,7 @@ export const PrintModal: React.FC<PrintModalProps> = ({
     payments,
     orders,
     systemLogs,
+    currentUserName,
     showToast,
   } = useApp();
   const { role, tenantData } = useAuth();
@@ -141,40 +142,48 @@ export const PrintModal: React.FC<PrintModalProps> = ({
     return null;
   }, [invoice, order, invoices]);
 
+  // Universal operator name helpers across old & new documents
+  const cleanValidOperatorName = (val: unknown): string => {
+    if (typeof val !== 'string') return '';
+    const trimmed = val.trim();
+    if (
+      !trimmed ||
+      trimmed === 'مستخدم غير معروف' ||
+      trimmed === 'undefined' ||
+      trimmed === 'null'
+    ) {
+      return '';
+    }
+    return trimmed;
+  };
+
+  const extractOperatorFromRecord = (rec: unknown): string => {
+    if (!rec || typeof rec !== 'object') return '';
+    const r = rec as Record<string, unknown>;
+    return (
+      cleanValidOperatorName(r.createdBy) ||
+      cleanValidOperatorName(r.userName) ||
+      cleanValidOperatorName(r.operator) ||
+      cleanValidOperatorName(r.performedBy) ||
+      cleanValidOperatorName(r.author) ||
+      cleanValidOperatorName(r.staffName) ||
+      cleanValidOperatorName(r.employeeName) ||
+      cleanValidOperatorName(r.operatorName)
+    );
+  };
+
+  const singleRegisteredOperator = useMemo(() => {
+    const distinctUsers = Array.from(
+      new Set(systemLogs.map((l) => extractOperatorFromRecord(l)).filter(Boolean))
+    );
+    return distinctUsers.length === 1 ? distinctUsers[0] : '';
+  }, [systemLogs]);
+
   const invoiceOperatorName = useMemo(() => {
     if (!effectiveInvoice) return '';
 
-    const cleanValidName = (val: unknown): string => {
-      if (typeof val !== 'string') return '';
-      const trimmed = val.trim();
-      if (
-        !trimmed ||
-        trimmed === 'مستخدم غير معروف' ||
-        trimmed === 'undefined' ||
-        trimmed === 'null'
-      ) {
-        return '';
-      }
-      return trimmed;
-    };
-
-    const extractFromRecord = (rec: unknown): string => {
-      if (!rec || typeof rec !== 'object') return '';
-      const r = rec as Record<string, unknown>;
-      return (
-        cleanValidName(r.createdBy) ||
-        cleanValidName(r.userName) ||
-        cleanValidName(r.author) ||
-        cleanValidName(r.staffName) ||
-        cleanValidName(r.employeeName) ||
-        cleanValidName(r.operator) ||
-        cleanValidName(r.operatorName) ||
-        cleanValidName(r.performedBy)
-      );
-    };
-
     // 1. Direct fields on the invoice object
-    const directName = extractFromRecord(effectiveInvoice);
+    const directName = extractOperatorFromRecord(effectiveInvoice);
     if (directName) return directName;
 
     // 2. Linked payment or work order records
@@ -190,13 +199,13 @@ export const PrintModal: React.FC<PrintModalProps> = ({
       return false;
     });
     for (const lp of linkedPayments) {
-      const payCreator = extractFromRecord(lp);
+      const payCreator = extractOperatorFromRecord(lp);
       if (payCreator) return payCreator;
     }
 
     if (effectiveInvoice.orderId) {
       const linkedOrder = orders.find((o) => o.id === effectiveInvoice.orderId);
-      const orderCreator = extractFromRecord(linkedOrder);
+      const orderCreator = extractOperatorFromRecord(linkedOrder);
       if (orderCreator) return orderCreator;
     }
 
@@ -225,14 +234,12 @@ export const PrintModal: React.FC<PrintModalProps> = ({
       );
     });
 
-    // Prefer 'add' logs first, then 'edit' logs
     const sortedLogs = [...invoiceLogs].sort((a, b) => {
       if (a.action === 'add' && b.action !== 'add') return -1;
       if (a.action !== 'add' && b.action === 'add') return 1;
       return 0;
     });
 
-    // 3a. Match by invoiceNumber or invoiceId or linked orderNumber
     for (const log of sortedLogs) {
       const details = log.details || '';
       const matchedRef =
@@ -240,12 +247,11 @@ export const PrintModal: React.FC<PrintModalProps> = ({
         (invId && details.includes(invId)) ||
         (ordNum && details.includes(ordNum));
       if (matchedRef) {
-        const logCreator = extractFromRecord(log);
+        const logCreator = extractOperatorFromRecord(log);
         if (logCreator) return logCreator;
       }
     }
 
-    // 3b. Match by timestamp proximity + merchantName + amount
     for (const log of sortedLogs) {
       const details = log.details || '';
       const hasMerchant = invMerchant ? details.includes(invMerchant) : false;
@@ -262,30 +268,152 @@ export const PrintModal: React.FC<PrintModalProps> = ({
       }
 
       if ((hasMerchant && hasAmount && closeInTime) || (hasMerchant && closeInTime)) {
-        const logCreator = extractFromRecord(log);
+        const logCreator = extractOperatorFromRecord(log);
         if (logCreator) return logCreator;
       }
     }
 
-    // 3c. Match any payment log referencing the same invoiceNumber/merchant + timestamp
     for (const log of systemLogs) {
       const details = log.details || '';
       if (invNum && details.includes(invNum)) {
-        const logCreator = extractFromRecord(log);
+        const logCreator = extractOperatorFromRecord(log);
         if (logCreator) return logCreator;
       }
     }
 
-    // 4. Single registered operator fallback if only one unique valid user exists in logs
-    const distinctUsers = Array.from(
-      new Set(systemLogs.map((l) => extractFromRecord(l)).filter(Boolean))
-    );
-    if (distinctUsers.length === 1) {
-      return distinctUsers[0];
+    return singleRegisteredOperator;
+  }, [effectiveInvoice, payments, orders, systemLogs, singleRegisteredOperator]);
+
+  const paymentOperatorName = useMemo(() => {
+    if (!payment) return '';
+
+    const directName = extractOperatorFromRecord(payment);
+    if (directName) return directName;
+
+    if (payment.invoiceId) {
+      const linkedInvoice = invoices.find((inv) => inv.id === payment.invoiceId);
+      const invCreator = extractOperatorFromRecord(linkedInvoice);
+      if (invCreator) return invCreator;
     }
 
-    return '';
-  }, [effectiveInvoice, payments, orders, systemLogs]);
+    const receiptNum = (payment.receiptNumber || '').trim();
+    const payId = (payment.id || '').trim();
+    const merchantName = (payment.merchantName || '').trim();
+    const amountStr = String(payment.amount ?? '');
+    const payCreatedTs = payment.createdAt ? new Date(payment.createdAt).getTime() : NaN;
+    const payDatePrefix = (payment.date || '').slice(0, 10);
+
+    const paymentLogs = systemLogs.filter((log) => {
+      const t = (log.target || '').trim();
+      return (
+        t === 'دفعة' ||
+        t === 'خصم مسموح به' ||
+        t.includes('دفعة') ||
+        t.includes('خصم') ||
+        (log.details || '').includes('دفعة') ||
+        (log.details || '').includes('خصم')
+      );
+    });
+
+    const sortedLogs = [...paymentLogs].sort((a, b) => {
+      if (a.action === 'add' && b.action !== 'add') return -1;
+      if (a.action !== 'add' && b.action === 'add') return 1;
+      return 0;
+    });
+
+    for (const log of sortedLogs) {
+      const details = log.details || '';
+      if ((receiptNum && details.includes(receiptNum)) || (payId && details.includes(payId))) {
+        const logCreator = extractOperatorFromRecord(log);
+        if (logCreator) return logCreator;
+      }
+    }
+
+    for (const log of sortedLogs) {
+      const details = log.details || '';
+      const hasMerchant = merchantName ? details.includes(merchantName) : false;
+      const hasAmount = amountStr ? details.includes(amountStr) : false;
+
+      let closeInTime = false;
+      if (!Number.isNaN(payCreatedTs) && log.timestamp) {
+        const logTs = new Date(log.timestamp).getTime();
+        if (!Number.isNaN(logTs) && Math.abs(logTs - payCreatedTs) <= 120_000) {
+          closeInTime = true;
+        }
+      } else if (payDatePrefix && log.timestamp && log.timestamp.slice(0, 10) === payDatePrefix) {
+        closeInTime = true;
+      }
+
+      if ((hasMerchant && hasAmount) || (hasAmount && closeInTime) || (hasMerchant && closeInTime)) {
+        const logCreator = extractOperatorFromRecord(log);
+        if (logCreator) return logCreator;
+      }
+    }
+
+    return singleRegisteredOperator;
+  }, [payment, invoices, systemLogs, singleRegisteredOperator]);
+
+  const expenseOperatorName = useMemo(() => {
+    if (!expense) return '';
+
+    const directName = extractOperatorFromRecord(expense);
+    if (directName) return directName;
+
+    const expId = (expense.id || '').trim();
+    const expTitle = (expense.title || '').trim();
+    const expAmountStr = String(expense.amount ?? '');
+    const expCreatedTs = expense.createdAt ? new Date(expense.createdAt).getTime() : NaN;
+    const expDatePrefix = (expense.date || '').slice(0, 10);
+
+    const expenseLogs = systemLogs.filter((log) => {
+      const t = (log.target || '').trim();
+      return t === 'مصروفات' || t.includes('مصروف') || (log.details || '').includes('مصروف');
+    });
+
+    const sortedLogs = [...expenseLogs].sort((a, b) => {
+      if (a.action === 'add' && b.action !== 'add') return -1;
+      if (a.action !== 'add' && b.action === 'add') return 1;
+      return 0;
+    });
+
+    for (const log of sortedLogs) {
+      const details = log.details || '';
+      const hasId = expId ? details.includes(expId) : false;
+      const hasTitle = expTitle ? details.includes(expTitle) : false;
+      const hasAmount = expAmountStr ? details.includes(expAmountStr) : false;
+
+      let closeInTime = false;
+      if (!Number.isNaN(expCreatedTs) && log.timestamp) {
+        const logTs = new Date(log.timestamp).getTime();
+        if (!Number.isNaN(logTs) && Math.abs(logTs - expCreatedTs) <= 120_000) {
+          closeInTime = true;
+        }
+      } else if (expDatePrefix && log.timestamp && log.timestamp.slice(0, 10) === expDatePrefix) {
+        closeInTime = true;
+      }
+
+      if (hasId || (hasTitle && hasAmount) || (hasAmount && closeInTime)) {
+        const logCreator = extractOperatorFromRecord(log);
+        if (logCreator) return logCreator;
+      }
+    }
+
+    return singleRegisteredOperator;
+  }, [expense, systemLogs, singleRegisteredOperator]);
+
+  const statementOperatorName = useMemo(() => {
+    if (!merchantStatement) return '';
+    const explicit =
+      cleanValidOperatorName(merchantStatement.generatedBy) ||
+      extractOperatorFromRecord(merchantStatement);
+    if (explicit) return explicit;
+
+    return (
+      cleanValidOperatorName(currentUserName) ||
+      cleanValidOperatorName(resolvedTenant?.name) ||
+      singleRegisteredOperator
+    );
+  }, [merchantStatement, currentUserName, resolvedTenant, singleRegisteredOperator]);
 
   // Unified chronological ledger transactions for merchant statement with running balance
   const allTransactions = useMemo(() => {
@@ -988,7 +1116,7 @@ export const PrintModal: React.FC<PrintModalProps> = ({
                 </div>
                 {invoiceOperatorName && (
                   <div className="flex justify-end leading-none">
-                    <span className="text-[9px] text-slate-300/80 select-none">
+                    <span className="text-[9px] text-gray-300 select-none">
                       {invoiceOperatorName}
                     </span>
                   </div>
@@ -1121,8 +1249,13 @@ export const PrintModal: React.FC<PrintModalProps> = ({
                 <div>توقيع التاجر / المسدد: .......................................</div>
               </div>
 
-              <div className="text-[9px] text-slate-400 font-mono-num text-right">
-                {payment.receiptNumber || '0742'}
+              <div className="flex items-center justify-between text-[9px] font-mono-num">
+                <span className="text-slate-400">{payment.receiptNumber || '0742'}</span>
+                {paymentOperatorName && (
+                  <span className="font-sans text-[9px] text-gray-300 select-none">
+                    {paymentOperatorName}
+                  </span>
+                )}
               </div>
 
             </div>
@@ -1206,6 +1339,13 @@ export const PrintModal: React.FC<PrintModalProps> = ({
                 <span>#صرف-{expense.id.slice(-4)}</span>
                 <span>تاريخ طباعة المستند: {formatPrintNowDateTime()}</span>
               </div>
+              {expenseOperatorName && (
+                <div className="flex justify-end leading-none -mt-2">
+                  <span className="text-[9px] text-gray-300 select-none">
+                    {expenseOperatorName}
+                  </span>
+                </div>
+              )}
             </div>
           )}
 
@@ -1382,6 +1522,13 @@ export const PrintModal: React.FC<PrintModalProps> = ({
                 <span>#كشف-{merchantStatement.merchant.id.slice(0, 6)}</span>
                 <span>تاريخ طباعة المستند: {formatPrintNowDateTime()}</span>
               </div>
+              {statementOperatorName && (
+                <div className="flex justify-end leading-none -mt-2">
+                  <span className="text-[9px] text-gray-300 select-none">
+                    {statementOperatorName}
+                  </span>
+                </div>
+              )}
             </div>
           )}
 
