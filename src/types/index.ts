@@ -57,6 +57,9 @@ export interface Invoice {
   notes?: string;
   orderId?: string;     // Reference to originating work order if created upon delivery
   excludeFromStats?: boolean; // استبعاد من إحصائيات الخزينة والمبيعات (تسجيل في الحساب فقط)
+  createdBy?: string;   // اسم منفذ العملية / منشئ الفاتورة
+  userName?: string;
+  operatorName?: string;
   isDeleted?: boolean;
   deletedAt?: string;
   createdAt: string;
@@ -109,6 +112,7 @@ export interface WorkOrder {
   deliveredTotalAmount: number;  // قيمة ما تم تسليمه فعلياً حتى الآن
   notes?: string;
   excludeFromStats?: boolean;
+  createdBy?: string;
   isDeleted?: boolean;
   deletedAt?: string;
   createdAt: string;

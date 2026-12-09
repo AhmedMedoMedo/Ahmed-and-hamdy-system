@@ -1160,6 +1160,17 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       const now = new Date().toISOString();
       const id = data.id || `inv_${Date.now()}_${Math.random().toString(36).substring(2, 7)}`;
       const monthKey = data.monthKey || getMonthKeyFromDate(data.date);
+      const existingInvoice = data.id ? invoices.find(item => item.id === data.id) : undefined;
+      const cleanDeviceUser = (currentUserName || '').trim();
+      const activeSession = getActiveTenantSession();
+      const activeOperatorName =
+        (cleanDeviceUser && cleanDeviceUser !== 'مستخدم غير معروف' ? cleanDeviceUser : '') ||
+        (activeSession.isTenant && activeSession.tenantName ? activeSession.tenantName.trim() : '') ||
+        (currentUser?.displayName ? currentUser.displayName.trim() : '');
+      const resolvedCreatedBy =
+        data.createdBy?.trim() ||
+        existingInvoice?.createdBy?.trim() ||
+        activeOperatorName;
 
       const record: Invoice = {
         id,
@@ -1186,6 +1197,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         notes: data.notes || '',
         orderId: data.orderId || '',
         excludeFromStats: data.excludeFromStats !== undefined ? Boolean(data.excludeFromStats) : false,
+        ...(resolvedCreatedBy ? { createdBy: resolvedCreatedBy } : {}),
         createdAt: (data as any).createdAt || now,
         updatedAt: now,
       };
@@ -1486,6 +1498,17 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       const now = new Date().toISOString();
       const id = data.id || `ord_${Date.now()}_${Math.random().toString(36).substring(2, 7)}`;
       const monthKey = data.monthKey || getMonthKeyFromDate(data.date);
+      const existingOrder = data.id ? orders.find(item => item.id === data.id) : undefined;
+      const cleanDeviceUser = (currentUserName || '').trim();
+      const activeSession = getActiveTenantSession();
+      const activeOperatorName =
+        (cleanDeviceUser && cleanDeviceUser !== 'مستخدم غير معروف' ? cleanDeviceUser : '') ||
+        (activeSession.isTenant && activeSession.tenantName ? activeSession.tenantName.trim() : '') ||
+        (currentUser?.displayName ? currentUser.displayName.trim() : '');
+      const resolvedCreatedBy =
+        data.createdBy?.trim() ||
+        existingOrder?.createdBy?.trim() ||
+        activeOperatorName;
 
       const sanitizedItems: OrderItem[] = (data.items || []).map(it => ({
         id: it.id || `ord_it_${Date.now()}_${Math.random().toString(36).substring(2, 6)}`,
@@ -1510,6 +1533,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         totalEstimatedAmount: Number(data.totalEstimatedAmount) || 0,
         deliveredTotalAmount: Number(data.deliveredTotalAmount) || 0,
         notes: data.notes || '',
+        ...(resolvedCreatedBy ? { createdBy: resolvedCreatedBy } : {}),
         createdAt: (data as any).createdAt || now,
         updatedAt: now,
       };

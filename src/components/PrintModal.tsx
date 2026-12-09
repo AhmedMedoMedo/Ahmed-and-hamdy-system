@@ -94,6 +94,17 @@ export const PrintModal: React.FC<PrintModalProps> = ({
         };
       });
       const totalVal = itemsToUse.reduce((sum, it) => sum + it.total, 0) || order.totalEstimatedAmount;
+      const orderAny = order as WorkOrder & {
+        createdBy?: string;
+        userName?: string;
+        operatorName?: string;
+      };
+      const inheritedCreator = (
+        orderAny.createdBy ||
+        orderAny.userName ||
+        orderAny.operatorName ||
+        ''
+      ).trim();
 
       return {
         id: `synth_${order.id}`,
@@ -112,12 +123,31 @@ export const PrintModal: React.FC<PrintModalProps> = ({
         remainingAmount: totalVal,
         notes: order.notes ? `طلب شغل #${order.orderNumber}: ${order.notes}` : `تسليم من طلب الشغل #${order.orderNumber}`,
         orderId: order.id,
+        ...(inheritedCreator ? { createdBy: inheritedCreator } : {}),
         createdAt: order.createdAt,
         updatedAt: order.updatedAt,
       };
     }
     return null;
   }, [invoice, order, invoices]);
+
+  const invoiceOperatorName = useMemo(() => {
+    if (!effectiveInvoice) return '';
+    const invAny = effectiveInvoice as Invoice & {
+      createdBy?: string;
+      userName?: string;
+      operator?: string;
+      operatorName?: string;
+    };
+    const rawName = (
+      invAny.createdBy ||
+      invAny.userName ||
+      invAny.operator ||
+      invAny.operatorName ||
+      ''
+    ).trim();
+    return rawName && rawName !== 'مستخدم غير معروف' ? rawName : '';
+  }, [effectiveInvoice]);
 
   // Unified chronological ledger transactions for merchant statement with running balance
   const allTransactions = useMemo(() => {
@@ -811,11 +841,20 @@ export const PrintModal: React.FC<PrintModalProps> = ({
               )}
 
               {/* Printable Footer with Signature Line */}
-              <div className="pt-4 border-t border-dashed border-slate-300 flex items-center justify-between text-xs text-slate-500">
-                <div>التوقيع والختم: .......................................</div>
-                <div className="font-mono-num text-[10px]">
-                  تاريخ طباعة المستند: {formatPrintNowDateTime()}
+              <div className="pt-4 border-t border-dashed border-slate-300 space-y-1">
+                <div className="flex items-center justify-between text-xs text-slate-500">
+                  <div>التوقيع والختم: .......................................</div>
+                  <div className="font-mono-num text-[10px]">
+                    تاريخ طباعة المستند: {formatPrintNowDateTime()}
+                  </div>
                 </div>
+                {invoiceOperatorName && (
+                  <div className="flex justify-end leading-none">
+                    <span className="text-[9px] text-slate-300/80 select-none">
+                      {invoiceOperatorName}
+                    </span>
+                  </div>
+                )}
               </div>
 
             </div>
