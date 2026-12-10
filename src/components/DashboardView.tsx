@@ -1,6 +1,5 @@
 import React, { useState, useMemo } from 'react';
 import { useApp } from '../context/AppContext';
-import { useAuth } from '../context/AuthContext';
 import type { Invoice, Payment, Expense, WorkOrder, PrintBalanceContext } from '../types';
 import { 
   formatCurrency, 
@@ -54,105 +53,6 @@ interface DashboardViewProps {
 type PeriodFilter = 'today' | 'week' | 'month' | 'all';
 type TransactionFilter = 'all' | 'invoices' | 'payments' | 'expenses';
 
-const MiniTrendChart = ({
-  data,
-  colorClass,
-  fillClass,
-}: {
-  data: { value: number; label: string }[];
-  colorClass: string;
-  fillClass: string;
-}) => {
-  const [chartType, setChartType] = useState<'line' | 'candle' | 'none'>(() => {
-    try {
-      const saved = localStorage.getItem('preferredChartType');
-      if (saved === 'line' || saved === 'candle' || saved === 'none') {
-        return saved;
-      }
-    } catch {
-      // Ignore storage access issues
-    }
-    return 'line';
-  });
-
-  if (!data || data.length < 2) return <div className="h-10 w-full mt-2"></div>;
-
-  const values = data.map((d) => d.value);
-  const max = Math.max(...values);
-  const min = Math.min(...values);
-  const range = max - min || 1;
-  const height = 40;
-  const width = 100;
-
-  const points = values.map((val, i) => {
-    const x = (i / (values.length - 1)) * width;
-    const y = height - ((val - min) / range) * height * 0.8 - 4;
-    return `${x},${y}`;
-  });
-  const polylinePoints = points.join(' ');
-  const polygonPoints = `0,${height} ${polylinePoints} ${width},${height}`;
-
-  const toggleChart = () => {
-    setChartType((prev) => {
-      const next = prev === 'line' ? 'candle' : prev === 'candle' ? 'none' : 'line';
-      try {
-        localStorage.setItem('preferredChartType', next);
-      } catch {
-        // Ignore storage write issues
-      }
-      return next;
-    });
-  };
-
-  return (
-    <div
-      onClick={toggleChart}
-      className="w-full mt-2 flex flex-col cursor-pointer transition-all duration-300 hover:opacity-80"
-      title="اضغط لتبديل شكل الرسم أو إخفائه"
-    >
-      {chartType === 'none' ? (
-        <div className="h-1 w-12 bg-gray-300 dark:bg-gray-600 rounded-full opacity-30 hover:opacity-100 transition-opacity mb-1 self-center mt-9"></div>
-      ) : (
-        <>
-          <svg viewBox={`0 0 ${width} ${height}`} className="w-full h-10 preserve-3d" preserveAspectRatio="none">
-            {chartType === 'line' ? (
-              <>
-                <polygon points={polygonPoints} className={fillClass} opacity="0.2" />
-                <polyline
-                  fill="none"
-                  stroke="currentColor"
-                  strokeWidth="2"
-                  strokeLinecap="round"
-                  strokeLinejoin="round"
-                  points={polylinePoints}
-                  className={colorClass}
-                />
-              </>
-            ) : (
-              values.map((val, i) => {
-                const step = width / values.length;
-                const barW = Math.max(0.5, step * 0.7);
-                const x = i * step + (step - barW) / 2;
-                const y = height - ((val - min) / range) * height * 0.8 - 4;
-                const barH = Math.max(1, height - y);
-                return <rect key={i} x={x} y={y} width={barW} height={barH} className={fillClass} rx="0.5" />;
-              })
-            )}
-          </svg>
-          <div
-            dir="ltr"
-            className="flex justify-between w-full text-[9px] text-gray-400 dark:text-gray-500 mt-1 px-1 font-medium font-mono-num"
-          >
-            <span>{data[0].label}</span>
-            {data.length > 2 && <span>{data[Math.floor(data.length / 2)].label}</span>}
-            {data.length > 1 && <span>{data[data.length - 1].label}</span>}
-          </div>
-        </>
-      )}
-    </div>
-  );
-};
-
 export const DashboardView: React.FC<DashboardViewProps> = ({
   onOpenNewInvoice,
   onOpenNewPayment,
@@ -181,8 +81,6 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
     removeWorkOrder,
     showToast
   } = useApp();
-  const { role, tenantData } = useAuth();
-  const canShowTrends = role === 'admin' || tenantData?.permissions?.showTrendLines === true;
 
   // Compute exact chronological balanceBefore & balanceAfter matching Merchant Statement
   const computeMerchantTxBalanceContext = (
@@ -626,81 +524,6 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
     };
   }, [periodOperations]);
 
-  // Dynamic timeframe trend series (sorted chronologically) for KPI card sparklines
-  const buildTrendData = (
-    items: typeof periodOperations,
-    filterType: 'invoice' | 'payment' | 'expense' | undefined,
-    dateFilter: PeriodFilter
-  ) => {
-    const grouped = items.reduce<Record<string, { amount: number; label: string; sortVal: number }>>((acc, item) => {
-      if (Boolean((item.raw as { excludeFromStats?: boolean })?.excludeFromStats)) return acc;
-      if (filterType && item.type !== filterType) return acc;
-
-      const rawDateStr = dateFilter === 'today' ? item.createdAt || item.date : item.date || item.createdAt;
-      if (!rawDateStr) return acc;
-
-      let d: Date;
-      if (/^\d{4}-\d{2}-\d{2}$/.test(rawDateStr)) {
-        const [y, m, day] = rawDateStr.split('-').map(Number);
-        d = new Date(y, m - 1, day);
-      } else {
-        d = new Date(rawDateStr);
-      }
-      if (Number.isNaN(d.getTime())) return acc;
-
-      let key = '';
-      let label = '';
-      let sortVal = d.getTime();
-
-      if (dateFilter === 'today') {
-        key = `${d.getFullYear()}-${d.getMonth()}-${d.getDate()}-${d.getHours()}`;
-        label = `${d.getHours()}:00`;
-        sortVal = new Date(d.getFullYear(), d.getMonth(), d.getDate(), d.getHours(), 0, 0, 0).getTime();
-      } else if (dateFilter === 'week') {
-        key = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
-        const days = ['أحد', 'إثنين', 'ثلاثاء', 'أربعاء', 'خميس', 'جمعة', 'سبت'];
-        label = days[d.getDay()];
-        sortVal = new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime();
-      } else if (dateFilter === 'month') {
-        const weekNum = Math.ceil(d.getDate() / 7);
-        key = `${d.getFullYear()}-${d.getMonth()}-W${weekNum}`;
-        label = `أسبوع ${weekNum}`;
-        sortVal = new Date(d.getFullYear(), d.getMonth(), (weekNum - 1) * 7 + 1).getTime();
-      } else {
-        key = `${d.getFullYear()}-${d.getMonth()}`;
-        label = `${d.getMonth() + 1}/${d.getFullYear().toString().slice(2)}`;
-        sortVal = new Date(d.getFullYear(), d.getMonth(), 1).getTime();
-      }
-
-      const amount = Number(item.amount || 0);
-      if (!acc[key]) {
-        acc[key] = { amount: 0, label, sortVal };
-      }
-      acc[key].amount += amount;
-      return acc;
-    }, {});
-
-    return Object.values(grouped)
-      .sort((a, b) => a.sortVal - b.sortVal)
-      .map((item) => ({
-        value: item.amount,
-        label: item.label,
-      }));
-  };
-
-  const salesTrend = useMemo(
-    () => buildTrendData(periodOperations, 'invoice', periodFilter),
-    [periodOperations, periodFilter]
-  );
-  const paymentsTrend = useMemo(
-    () => buildTrendData(periodOperations, 'payment', periodFilter),
-    [periodOperations, periodFilter]
-  );
-  const withdrawalsTrend = useMemo(
-    () => buildTrendData(periodOperations, 'expense', periodFilter),
-    [periodOperations, periodFilter]
-  );
-
   // Totals for filtered operations (powers the mini summary banner inside the recent operations card)
   const recentTotals = useMemo(() => {
     let sales = 0;
@@ -896,7 +719,6 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
             <span>{periodFilter === 'month' ? currentMonthSummary.invoicesCount : periodStats.invoiceCount}</span>
             <span>فاتورة بيع مسجلة</span>
           </div>
-          {canShowTrends && <MiniTrendChart data={salesTrend} colorClass="text-blue-400" fillClass="fill-blue-400" />}
         </div>
 
         {/* Card 2: Collections in selected period (Emerald Green for Cash In / Payments) */}
@@ -920,7 +742,6 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
             <span>{periodFilter === 'month' ? currentMonthSummary.paymentsCount : periodStats.paymentCount}</span>
             <span>دفعة تحصيل مستلمة</span>
           </div>
-          {canShowTrends && <MiniTrendChart data={paymentsTrend} colorClass="text-emerald-400" fillClass="fill-emerald-400" />}
         </div>
 
         {/* Card 3: Expenses / Withdrawals in selected period (Amber for Withdrawals / Expenses) */}
@@ -944,7 +765,6 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
             <span>{periodFilter === 'month' ? currentMonthSummary.expensesCount : periodStats.expenseCount}</span>
             <span>عملية سحب ومصروف</span>
           </div>
-          {canShowTrends && <MiniTrendChart data={withdrawalsTrend} colorClass="text-orange-400" fillClass="fill-orange-400" />}
         </div>
 
         {/* Card 4: Net Collection (Collections minus Withdrawals) */}
