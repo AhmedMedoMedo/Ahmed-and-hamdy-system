@@ -102,24 +102,52 @@ export const MerchantsView: React.FC<MerchantsViewProps> = ({
     message: '',
   });
 
+  const resolveRecordMonthKey = (monthKey?: string, date?: string): string => {
+    const cleanMonth = (monthKey || '').trim();
+    if (/^\d{4}-\d{2}$/.test(cleanMonth)) {
+      return cleanMonth;
+    }
+    const cleanDate = (date || '').trim();
+    if (cleanDate.length >= 7) {
+      const dateMonth = cleanDate.slice(0, 7);
+      if (/^\d{4}-\d{2}$/.test(dateMonth)) {
+        return dateMonth;
+      }
+    }
+    return '';
+  };
+
   // Available months for Top Buyers dropdown
   const availablePurchaseMonths = useMemo(() => {
-    const monthSet = new Set<string>([selectedMonth]);
+    const monthSet = new Set<string>();
+    if (selectedMonth) monthSet.add(selectedMonth);
+
     invoices.forEach((inv) => {
-      const mKey = inv.monthKey || getMonthKeyFromDate(inv.date || '');
+      const mKey = resolveRecordMonthKey(inv.monthKey, inv.date);
       if (mKey) monthSet.add(mKey);
     });
     payments.forEach((pay) => {
-      const payAny = pay as Payment & { type?: string; category?: string };
-      if (payAny.type === 'debt_increase' || payAny.category === 'debt_increase') {
-        const mKey = pay.monthKey || getMonthKeyFromDate(pay.date || '');
+      const payAny = pay as Payment & { type?: string; category?: string; isDebtIncrease?: boolean };
+      if (payAny.type === 'debt_increase' || payAny.category === 'debt_increase' || payAny.isDebtIncrease) {
+        const mKey = resolveRecordMonthKey(pay.monthKey, pay.date);
+        if (mKey) monthSet.add(mKey);
+      }
+    });
+    orders.forEach((ord) => {
+      const orderAmount =
+        ord.status === 'delivered'
+          ? Number(ord.deliveredTotalAmount || ord.totalEstimatedAmount || 0)
+          : Number(ord.deliveredTotalAmount || 0);
+      if (orderAmount > 0) {
+        const mKey = resolveRecordMonthKey(ord.monthKey, ord.date);
         if (mKey) monthSet.add(mKey);
       }
     });
     return Array.from(monthSet).sort((a, b) => b.localeCompare(a));
-  }, [invoices, payments, selectedMonth]);
+  }, [invoices, payments, orders, selectedMonth]);
 
-  // Strict numeric monthly withdrawals totals (sales invoices + debt increases + unbilled delivered orders)
+  // Strict numeric monthly withdrawals totals for the selected month only
+  // (sales invoices + debt_increase / withdrawal records + unbilled delivered orders)
   const monthlyWithdrawalsByMerchant = useMemo(() => {
     const map: Record<
       string,
@@ -130,6 +158,9 @@ export const MerchantsView: React.FC<MerchantsViewProps> = ({
         totalCount: number;
       }
     > = {};
+
+    const targetMonth = (topBuyersMonth || selectedMonth || '').trim();
+    if (!targetMonth) return map;
 
     const toNumericAmount = (value: unknown): number => {
       if (typeof value === 'number') {
@@ -185,10 +216,10 @@ export const MerchantsView: React.FC<MerchantsViewProps> = ({
       map[merchantId].totalCount = Number(map[merchantId].totalCount) + 1;
     };
 
-    // 1. Sales invoices & direct debt increase entries stored in invoices
+    // 1. Sales invoices & direct debt increase entries stored in invoices for the selected month only
     invoices.forEach((inv) => {
-      const invMonth = inv.monthKey || getMonthKeyFromDate(inv.date || '');
-      if (topBuyersMonth !== 'all' && invMonth !== topBuyersMonth) return;
+      const invMonth = resolveRecordMonthKey(inv.monthKey, inv.date);
+      if (!invMonth || invMonth !== targetMonth) return;
 
       const targetId = resolveMerchantId(inv.merchantId, inv.merchantName);
       if (!targetId) return;
@@ -197,66 +228,83 @@ export const MerchantsView: React.FC<MerchantsViewProps> = ({
         totalAmount?: unknown;
         amount?: unknown;
         type?: string;
+        category?: string;
+        isDebtIncrease?: boolean;
       };
-      const rawAmount = inv.total ?? invAny.totalAmount ?? invAny.amount ?? 0;
+      const numericAmount =
+        toNumericAmount(inv.total) ||
+        toNumericAmount(invAny.totalAmount) ||
+        toNumericAmount(invAny.amount) ||
+        0;
       const isDirectDebtIncrease = Boolean(
         invAny.type === 'debt_increase' ||
+          invAny.category === 'debt_increase' ||
+          invAny.isDebtIncrease ||
           inv.invoiceNumber?.startsWith('دين-') ||
           inv.items?.[0]?.productName === 'تسجيل دين مباشر'
       );
 
       addWithdrawal(
         targetId,
-        toNumericAmount(rawAmount),
+        Number(numericAmount),
         isDirectDebtIncrease ? 'debt_increase' : 'invoice'
       );
     });
 
-    // 2. Any debt_increase records stored in payments/transactions
+    // 2. Any debt_increase records stored in payments/transactions for the selected month only
     payments.forEach((pay) => {
       const payAny = pay as Payment & {
         type?: string;
         category?: string;
         totalAmount?: unknown;
+        isDebtIncrease?: boolean;
       };
-      const isDebtIncrease =
-        payAny.type === 'debt_increase' || payAny.category === 'debt_increase';
+      const isDebtIncrease = Boolean(
+        payAny.type === 'debt_increase' ||
+          payAny.category === 'debt_increase' ||
+          payAny.isDebtIncrease
+      );
       if (!isDebtIncrease) return;
 
-      const payMonth = pay.monthKey || getMonthKeyFromDate(pay.date || '');
-      if (topBuyersMonth !== 'all' && payMonth !== topBuyersMonth) return;
+      const payMonth = resolveRecordMonthKey(pay.monthKey, pay.date);
+      if (!payMonth || payMonth !== targetMonth) return;
 
       const targetId = resolveMerchantId(pay.merchantId, pay.merchantName);
       if (!targetId) return;
 
-      const rawAmount = payAny.totalAmount ?? pay.amount ?? 0;
-      addWithdrawal(targetId, toNumericAmount(rawAmount), 'debt_increase');
+      const numericAmount =
+        toNumericAmount(payAny.totalAmount) ||
+        toNumericAmount(pay.amount) ||
+        0;
+      addWithdrawal(targetId, Number(numericAmount), 'debt_increase');
     });
 
-    // 3. Any unbilled delivered / partially delivered work orders
+    // 3. Any unbilled delivered / partially delivered work orders for the selected month only
     orders.forEach((ord) => {
       const hasLinkedInvoice = invoices.some(
-        (inv) => inv.orderId === ord.id || (inv.notes && inv.notes.includes(ord.orderNumber))
+        (inv) =>
+          inv.orderId === ord.id ||
+          (Boolean(ord.orderNumber) && Boolean(inv.notes?.includes(ord.orderNumber)))
       );
       if (hasLinkedInvoice) return;
 
-      const ordMonth = ord.monthKey || getMonthKeyFromDate(ord.date || '');
-      if (topBuyersMonth !== 'all' && ordMonth !== topBuyersMonth) return;
+      const ordMonth = resolveRecordMonthKey(ord.monthKey, ord.date);
+      if (!ordMonth || ordMonth !== targetMonth) return;
 
       const orderAmount =
         ord.status === 'delivered'
-          ? toNumericAmount(ord.deliveredTotalAmount || ord.totalEstimatedAmount || 0)
-          : toNumericAmount(ord.deliveredTotalAmount || 0);
+          ? toNumericAmount(ord.deliveredTotalAmount) || toNumericAmount(ord.totalEstimatedAmount)
+          : toNumericAmount(ord.deliveredTotalAmount);
       if (orderAmount <= 0) return;
 
       const targetId = resolveMerchantId(ord.merchantId, ord.merchantName);
       if (!targetId) return;
 
-      addWithdrawal(targetId, orderAmount, 'invoice');
+      addWithdrawal(targetId, Number(orderAmount), 'invoice');
     });
 
     return map;
-  }, [invoices, payments, orders, merchants, topBuyersMonth]);
+  }, [invoices, payments, orders, merchants, topBuyersMonth, selectedMonth]);
 
   // Filtered merchants
   const filteredMerchants = useMemo(() => {
@@ -273,7 +321,7 @@ export const MerchantsView: React.FC<MerchantsViewProps> = ({
       if (filterType === 'settled') return balance <= 0;
       if (filterType === 'top_buyers') {
         const stats = monthlyWithdrawalsByMerchant[m.id];
-        return Boolean(stats && Number(stats.monthlyWithdrawals) > 0 && Number(stats.totalCount) > 0);
+        return Boolean(stats && Number(stats.monthlyWithdrawals) > 0);
       }
       return true;
     });
@@ -284,15 +332,12 @@ export const MerchantsView: React.FC<MerchantsViewProps> = ({
         return {
           merchant,
           monthlyWithdrawals: Number(stats?.monthlyWithdrawals || 0),
-          totalCount: Number(stats?.totalCount || 0),
         };
       });
 
-      merchantsList.sort((a, b) => {
-        const diff = Number(b.monthlyWithdrawals) - Number(a.monthlyWithdrawals);
-        if (diff !== 0) return diff;
-        return Number(b.totalCount) - Number(a.totalCount);
-      });
+      merchantsList.sort(
+        (a, b) => Number(b.monthlyWithdrawals) - Number(a.monthlyWithdrawals)
+      );
 
       return merchantsList.map((entry) => entry.merchant);
     }
@@ -685,7 +730,6 @@ export const MerchantsView: React.FC<MerchantsViewProps> = ({
               onChange={(e) => setTopBuyersMonth(e.target.value)}
               className="px-2.5 py-1 rounded-lg border border-amber-300 dark:border-amber-700 bg-white dark:bg-slate-800 text-slate-900 dark:text-white font-bold text-xs focus:outline-none focus:border-amber-500 cursor-pointer"
             >
-              <option value="all">كل الأشهر</option>
               {availablePurchaseMonths.map((mKey) => (
                 <option key={mKey} value={mKey}>
                   {formatMonthName(mKey)}
@@ -777,9 +821,7 @@ export const MerchantsView: React.FC<MerchantsViewProps> = ({
                   <span className="text-amber-800 dark:text-amber-300 font-bold flex items-center gap-1.5">
                     <Trophy className="w-3.5 h-3.5 text-amber-500 dark:text-amber-400 shrink-0" />
                     <span>
-                      {topBuyersMonth === 'all'
-                        ? 'مسحوبات كل الأشهر:'
-                        : `مسحوبات شهر ${formatMonthName(topBuyersMonth)}:`}
+                      {`مسحوبات شهر ${formatMonthName(topBuyersMonth)}:`}
                     </span>
                   </span>
                   <div className="font-mono-num text-left shrink-0">
@@ -882,24 +924,11 @@ export const MerchantsView: React.FC<MerchantsViewProps> = ({
               <>
                 <Trophy className="w-8 h-8 text-amber-400/70 mx-auto mb-2" />
                 <h4 className="font-bold text-slate-700 dark:text-slate-200 text-sm">
-                  {topBuyersMonth === 'all'
-                    ? 'لا توجد مشتريات مسجلة حتى الآن'
-                    : `لا توجد مشتريات مسجلة في شهر ${formatMonthName(topBuyersMonth)}`}
+                  {`لا توجد مسحوبات مسجلة في شهر ${formatMonthName(topBuyersMonth)}`}
                 </h4>
                 <p className="text-xs text-slate-500 dark:text-slate-400 mt-1">
-                  {topBuyersMonth !== 'all'
-                    ? 'جرب اختيار شهر آخر أو عرض مشتريات كل الأشهر.'
-                    : 'ستظهر هنا قائمة التجار المرتبة فور تسجيل فواتير بيع.'}
+                  جرب اختيار شهر آخر من قائمة ترتيب المشتريات أعلاه.
                 </p>
-                {topBuyersMonth !== 'all' && (
-                  <button
-                    type="button"
-                    onClick={() => setTopBuyersMonth('all')}
-                    className="mt-3 px-3 py-1.5 rounded-xl bg-amber-500/15 hover:bg-amber-500/25 text-amber-700 dark:text-amber-300 border border-amber-500/30 text-xs font-bold transition-colors cursor-pointer"
-                  >
-                    عرض مشتريات كل الأشهر
-                  </button>
-                )}
               </>
             ) : (
               <>
