@@ -59,7 +59,8 @@ export const MerchantsView: React.FC<MerchantsViewProps> = ({
     removeMerchant,
     removeInvoice,
     removePayment,
-    showToast
+    showToast,
+    isPrivacyMode
   } = useApp();
 
   const [searchTerm, setSearchTerm] = useState('');
@@ -1255,7 +1256,7 @@ export const MerchantsView: React.FC<MerchantsViewProps> = ({
                   </span>
                   <div className="font-mono-num text-left shrink-0">
                     <span className="font-black text-amber-700 dark:text-amber-300 block sm:inline">
-                      {formatCurrency(withdrawalStats.monthlyWithdrawals, currency)}
+                      {isPrivacyMode ? '*****' : formatCurrency(withdrawalStats.monthlyWithdrawals, currency)}
                     </span>
                     <span className="text-[10px] sm:text-[11px] text-amber-600/90 dark:text-amber-400/90 font-bold sm:mr-1 block sm:inline">
                       {withdrawalDetailsText}
@@ -1276,7 +1277,7 @@ export const MerchantsView: React.FC<MerchantsViewProps> = ({
                     </span>
                     <div className="font-mono-num text-left shrink-0">
                       <span className="font-black text-cyan-700 dark:text-cyan-300 block sm:inline">
-                        {formatCurrency(repaymentStats.monthlyPayments, currency)}
+                        {isPrivacyMode ? '*****' : formatCurrency(repaymentStats.monthlyPayments, currency)}
                       </span>
                       <span className="text-[10px] sm:text-[11px] text-cyan-700/80 dark:text-cyan-400/90 font-bold sm:mr-1 block sm:inline">
                         ({repaymentStats.paymentsCount} دفعة)
@@ -1306,19 +1307,19 @@ export const MerchantsView: React.FC<MerchantsViewProps> = ({
                 <div>
                   <span className="text-[10px] text-slate-500 dark:text-slate-400 block">المسحوبات</span>
                   <span className="font-bold font-mono-num text-slate-800 dark:text-slate-200">
-                    {formatCurrency(balance.totalInvoicedAllTime, currency)}
+                    {isPrivacyMode ? '*****' : formatCurrency(balance.totalInvoicedAllTime, currency)}
                   </span>
                 </div>
                 <div className="border-r border-slate-200 dark:border-slate-700 pr-2.5">
                   <span className="text-[10px] text-slate-500 dark:text-slate-400 block">المسدد</span>
                   <span className="font-bold font-mono-num text-teal-700 dark:text-teal-400">
-                    {formatCurrency(balance.totalPaidAllTime, currency)}
+                    {isPrivacyMode ? '*****' : formatCurrency(balance.totalPaidAllTime, currency)}
                   </span>
                 </div>
                 <div className="border-r border-slate-200 dark:border-slate-700 pr-2.5">
                   <span className="text-[10px] text-rose-600 dark:text-rose-400 font-bold block">المتبقي دين</span>
                   <span className={`font-black font-mono-num ${hasDebt ? 'text-rose-600 dark:text-rose-400' : 'text-emerald-600 dark:text-emerald-400'}`}>
-                    {formatCurrency(balance.currentDebt, currency)}
+                    {isPrivacyMode ? '*****' : formatCurrency(balance.currentDebt, currency)}
                   </span>
                 </div>
               </div>
@@ -1545,19 +1546,19 @@ export const MerchantsView: React.FC<MerchantsViewProps> = ({
                 <div>
                   <span className="text-[10px] text-slate-500 dark:text-slate-400 block">المسحوبات ({activeMerchantInvoices.length})</span>
                   <span className="font-bold font-mono-num text-slate-800 dark:text-slate-200">
-                    {formatCurrency(merchantBalances[activeMerchant.id]?.totalInvoicedAllTime || 0, currency)}
+                    {isPrivacyMode ? '*****' : formatCurrency(merchantBalances[activeMerchant.id]?.totalInvoicedAllTime || 0, currency)}
                   </span>
                 </div>
                 <div>
                   <span className="text-[10px] text-slate-500 dark:text-slate-400 block">المسدد ({activeMerchantPayments.length})</span>
                   <span className="font-bold font-mono-num text-teal-700 dark:text-teal-400">
-                    {formatCurrency(merchantBalances[activeMerchant.id]?.totalPaidAllTime || 0, currency)}
+                    {isPrivacyMode ? '*****' : formatCurrency(merchantBalances[activeMerchant.id]?.totalPaidAllTime || 0, currency)}
                   </span>
                 </div>
                 <div>
                   <span className="text-[10px] text-rose-600 dark:text-rose-400 font-bold block">صافي الدين</span>
                   <span className="font-black font-mono-num text-rose-600 dark:text-rose-400">
-                    {formatCurrency(merchantBalances[activeMerchant.id]?.currentDebt || 0, currency)}
+                    {isPrivacyMode ? '*****' : formatCurrency(merchantBalances[activeMerchant.id]?.currentDebt || 0, currency)}
                   </span>
                 </div>
               </div>

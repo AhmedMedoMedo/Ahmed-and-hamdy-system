@@ -79,7 +79,8 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
     removePayment,
     removeExpense,
     removeWorkOrder,
-    showToast
+    showToast,
+    isPrivacyMode
   } = useApp();
 
   // Compute exact chronological balanceBefore & balanceAfter matching Merchant Statement
@@ -710,7 +711,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
             <Receipt className="w-3.5 h-3.5 text-blue-600 dark:text-blue-400" />
           </div>
           <div className="text-base sm:text-lg font-black text-blue-700 dark:text-blue-300 font-mono-num">
-            {formatCurrency(
+            {isPrivacyMode ? '*****' : formatCurrency(
               periodFilter === 'month' ? currentMonthSummary.newSales : periodStats.sales, 
               currency
             )}
@@ -733,10 +734,10 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
             <HandCoins className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400" />
           </div>
           <div className="text-base sm:text-lg font-black text-emerald-600 dark:text-emerald-400 font-mono-num">
-            +{formatCurrency(
+            {isPrivacyMode ? '*****' : `+${formatCurrency(
               periodFilter === 'month' ? currentMonthSummary.newCollections : periodStats.collections, 
               currency
-            )}
+            )}`}
           </div>
           <div className="text-[10px] text-emerald-600 dark:text-emerald-400 mt-0.5 font-bold font-mono-num flex items-center gap-1">
             <span>{periodFilter === 'month' ? currentMonthSummary.paymentsCount : periodStats.paymentCount}</span>
@@ -756,10 +757,10 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
             <ArrowDownCircle className="w-3.5 h-3.5 text-amber-600 dark:text-amber-400" />
           </div>
           <div className="text-base sm:text-lg font-black text-amber-600 dark:text-amber-400 font-mono-num">
-            -{formatCurrency(
+            {isPrivacyMode ? '*****' : `-${formatCurrency(
               periodFilter === 'month' ? currentMonthSummary.newExpenses : periodStats.expensesSum, 
               currency
-            )}
+            )}`}
           </div>
           <div className="text-[10px] text-amber-600 dark:text-amber-400 mt-0.5 font-bold font-mono-num flex items-center gap-1">
             <span>{periodFilter === 'month' ? currentMonthSummary.expensesCount : periodStats.expenseCount}</span>
@@ -774,7 +775,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
             <Coins className="w-3.5 h-3.5 text-teal-600 dark:text-teal-400" />
           </div>
           <div className="text-base sm:text-lg font-black text-teal-700 dark:text-teal-400 font-mono-num">
-            {formatCurrency(
+            {isPrivacyMode ? '*****' : formatCurrency(
               periodFilter === 'month' ? currentMonthSummary.netCollections : periodStats.netCollections, 
               currency
             )}
@@ -794,7 +795,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                 <Clock className="w-3.5 h-3.5 text-amber-600 dark:text-amber-400" />
               </div>
               <div className="text-base sm:text-lg font-black text-amber-700 dark:text-amber-400 font-mono-num">
-                {formatCurrency(carriedForwardStats.totalCarriedDebt, currency)}
+                {isPrivacyMode ? '*****' : formatCurrency(carriedForwardStats.totalCarriedDebt, currency)}
               </div>
               <div className="text-[10px] text-slate-500 dark:text-slate-400 mt-0.5 font-bold font-mono-num flex items-center gap-1">
                 <span>{carriedForwardStats.debtorCount}</span>
@@ -826,7 +827,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
               <div className={`text-base sm:text-lg font-black font-mono-num ${
                 periodStats.netChange >= 0 ? 'text-indigo-700 dark:text-indigo-400' : 'text-teal-700 dark:text-teal-400'
               }`}>
-                {formatCurrency(Math.abs(periodStats.netChange), currency)}
+                {isPrivacyMode ? '*****' : formatCurrency(Math.abs(periodStats.netChange), currency)}
               </div>
               <div className="text-[10px] text-slate-500 dark:text-slate-400 mt-0.5 font-bold font-mono-num flex items-center gap-1">
                 <span>{periodStats.invoiceCount + periodStats.paymentCount}</span>
@@ -846,7 +847,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
             <AlertCircle className="w-3.5 h-3.5 text-rose-600 dark:text-rose-400" />
           </div>
           <div className="text-base sm:text-lg font-black text-rose-600 dark:text-rose-400 font-mono-num">
-            {formatCurrency(totalCurrentDebt, currency)}
+            {isPrivacyMode ? '*****' : formatCurrency(totalCurrentDebt, currency)}
           </div>
           <div className="text-[10px] text-rose-600 dark:text-rose-400 mt-0.5 font-bold font-mono-num flex items-center gap-1">
             <span>{sortedDebtors.length}</span>
@@ -872,7 +873,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
             <BadgePercent className="w-3.5 h-3.5 text-purple-600 dark:text-purple-400 shrink-0" />
           </div>
           <div className="text-base sm:text-lg font-black text-purple-700 dark:text-purple-300 font-mono-num whitespace-nowrap">
-            {formatCurrency(monthlyDiscountsTotal, currency)}
+            {isPrivacyMode ? '*****' : formatCurrency(monthlyDiscountsTotal, currency)}
           </div>
           <div className="mt-1 flex items-center justify-between gap-2 text-[10px] font-bold">
             <div className="text-purple-600 dark:text-purple-400 font-mono-num flex items-center gap-1 whitespace-nowrap">
@@ -1015,19 +1016,19 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
           <div className="bg-blue-50/70 dark:bg-blue-950/40 p-1.5 rounded-lg border border-blue-200/60 dark:border-blue-900/40">
             <span className="text-[9px] text-blue-700 dark:text-blue-300 block font-sans font-bold">المبيعات</span>
             <span className="font-black text-blue-700 dark:text-blue-300 text-[11px]">
-              {formatCurrency(recentTotals.sales, currency)}
+              {isPrivacyMode ? '*****' : formatCurrency(recentTotals.sales, currency)}
             </span>
           </div>
           <div className="bg-emerald-50/70 dark:bg-emerald-950/40 p-1.5 rounded-lg border border-emerald-200/60 dark:border-emerald-900/40">
             <span className="text-[9px] text-emerald-700 dark:text-emerald-300 block font-sans font-bold">التحصيلات</span>
             <span className="font-black text-emerald-600 dark:text-emerald-400 text-[11px]">
-              +{formatCurrency(recentTotals.collections, currency)}
+              {isPrivacyMode ? '*****' : `+${formatCurrency(recentTotals.collections, currency)}`}
             </span>
           </div>
           <div className="bg-amber-50/70 dark:bg-amber-950/40 p-1.5 rounded-lg border border-amber-200/60 dark:border-amber-900/40">
             <span className="text-[9px] text-amber-700 dark:text-amber-300 block font-sans font-bold">المسحوبات</span>
             <span className="font-black text-amber-600 dark:text-amber-400 text-[11px]">
-              -{formatCurrency(recentTotals.expensesSum, currency)}
+              {isPrivacyMode ? '*****' : `-${formatCurrency(recentTotals.expensesSum, currency)}`}
             </span>
           </div>
         </div>
@@ -1814,7 +1815,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                     إجمالي الخصومات
                   </span>
                   <span className="text-sm font-black text-amber-600 dark:text-amber-400 font-mono-num">
-                    {formatCurrency(monthlyDiscountsTotal, currency)}
+                    {isPrivacyMode ? '*****' : formatCurrency(monthlyDiscountsTotal, currency)}
                   </span>
                 </div>
                 <div className="text-left">
@@ -1865,7 +1866,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                         )}
                       </div>
                       <span className="text-sm font-black text-amber-600 dark:text-amber-400 font-mono-num whitespace-nowrap shrink-0" dir="ltr">
-                        - {formatCurrency(item.amount, currency)}
+                        {isPrivacyMode ? '*****' : `- ${formatCurrency(item.amount, currency)}`}
                       </span>
                     </div>
 

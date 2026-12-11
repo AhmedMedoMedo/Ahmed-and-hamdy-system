@@ -26,7 +26,8 @@ export const PersonalLedgerView: React.FC = () => {
     removePersonalContact, 
     savePersonalTransaction, 
     removePersonalTransaction,
-    showToast 
+    showToast,
+    isPrivacyMode
   } = useApp();
 
   const [subTab, setSubTab] = useState<'transactions' | 'contacts'>('transactions');
@@ -279,14 +280,14 @@ export const PersonalLedgerView: React.FC = () => {
         <div className="bg-white dark:bg-slate-800/95 rounded-2xl p-3 border border-slate-200 dark:border-slate-700 shadow-2xs">
           <span className="text-[10px] text-slate-500 dark:text-slate-300 block font-semibold">إجمالي المسحوبات (سحب)</span>
           <span className="text-base font-black text-rose-600 dark:text-rose-400 font-mono-num">
-            {formatCurrency(personalStats.totalWithdrawals, currency)}
+            {isPrivacyMode ? '*****' : formatCurrency(personalStats.totalWithdrawals, currency)}
           </span>
         </div>
 
         <div className="bg-white dark:bg-slate-800/95 rounded-2xl p-3 border border-slate-200 dark:border-slate-700 shadow-2xs">
           <span className="text-[10px] text-slate-500 dark:text-slate-300 block font-semibold">إجمالي الإضافات (إيداع)</span>
           <span className="text-base font-black text-emerald-600 dark:text-emerald-400 font-mono-num">
-            {formatCurrency(personalStats.totalDeposits, currency)}
+            {isPrivacyMode ? '*****' : formatCurrency(personalStats.totalDeposits, currency)}
           </span>
         </div>
 
@@ -299,7 +300,7 @@ export const PersonalLedgerView: React.FC = () => {
               ? 'text-emerald-600 dark:text-emerald-400' 
               : 'text-slate-700 dark:text-slate-300'
           }`}>
-            {formatCurrency(personalStats.netBalance, currency)}
+            {isPrivacyMode ? '*****' : formatCurrency(personalStats.netBalance, currency)}
           </span>
         </div>
       </div>

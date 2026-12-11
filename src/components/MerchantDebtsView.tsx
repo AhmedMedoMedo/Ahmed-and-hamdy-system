@@ -32,7 +32,8 @@ export const MerchantDebtsView: React.FC<MerchantDebtsViewProps> = ({
     currency, 
     storeName,
     totalAllTimeDebt,
-    showToast
+    showToast,
+    isPrivacyMode
   } = useApp();
 
   const [searchTerm, setSearchTerm] = useState('');
@@ -145,7 +146,7 @@ export const MerchantDebtsView: React.FC<MerchantDebtsViewProps> = ({
           <div>
             <span className="text-[10px] text-rose-200 block font-bold">إجمالي المبالغ المطلوبة بالسوق:</span>
             <span className="text-xl sm:text-2xl font-black font-mono-num tracking-tight">
-              {formatCurrency(totalAllTimeDebt, currency)}
+              {isPrivacyMode ? '*****' : formatCurrency(totalAllTimeDebt, currency)}
             </span>
           </div>
 
@@ -247,7 +248,7 @@ export const MerchantDebtsView: React.FC<MerchantDebtsViewProps> = ({
                     المتبقي دين
                   </span>
                   <span className="text-sm sm:text-base font-black text-rose-700 dark:text-rose-300 font-mono-num">
-                    {formatCurrency(debt, currency)}
+                    {isPrivacyMode ? '*****' : formatCurrency(debt, currency)}
                   </span>
                 </div>
               </div>
@@ -257,13 +258,13 @@ export const MerchantDebtsView: React.FC<MerchantDebtsViewProps> = ({
                 <div className="text-right">
                   <span className="text-slate-400 text-[10px] block font-sans">إجمالي فواتير البيع:</span>
                   <span className="font-bold text-slate-700 dark:text-slate-200">
-                    {formatCurrency(totalInvoiced, currency)}
+                    {isPrivacyMode ? '*****' : formatCurrency(totalInvoiced, currency)}
                   </span>
                 </div>
                 <div className="text-left">
                   <span className="text-slate-400 text-[10px] block font-sans">المسدد فعلياً:</span>
                   <span className="font-bold text-emerald-600 dark:text-emerald-400">
-                    {formatCurrency(totalPaid, currency)}
+                    {isPrivacyMode ? '*****' : formatCurrency(totalPaid, currency)}
                   </span>
                 </div>
               </div>

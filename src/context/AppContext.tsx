@@ -71,6 +71,10 @@ interface AppContextType {
   // Theme Dark / Light mode
   isDarkMode: boolean;
   toggleDarkMode: () => void;
+
+  // Privacy mode (mask monetary totals)
+  isPrivacyMode: boolean;
+  togglePrivacyMode: () => void;
   
   // Data
   merchants: Merchant[];
@@ -298,6 +302,25 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       document.documentElement.classList.remove('dark');
     }
   }, [isDarkMode]);
+
+  // Privacy mode state (hide/show monetary totals)
+  const [isPrivacyMode, setIsPrivacyMode] = useState<boolean>(() => {
+    try {
+      return localStorage.getItem('privacy_mode') === 'true';
+    } catch {
+      return false;
+    }
+  });
+
+  const togglePrivacyMode = useCallback(() => {
+    setIsPrivacyMode(prev => {
+      const next = !prev;
+      try {
+        localStorage.setItem('privacy_mode', String(next));
+      } catch {}
+      return next;
+    });
+  }, []);
 
   // Security Lock & PIN State
   const [systemPin, setSystemPin] = useState<string>(() => {
@@ -2477,6 +2500,8 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       setStoreName,
       isDarkMode,
       toggleDarkMode,
+      isPrivacyMode,
+      togglePrivacyMode,
       merchants,
       products,
       invoices,

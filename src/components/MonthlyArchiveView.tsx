@@ -10,7 +10,7 @@ import {
 } from 'lucide-react';
 
 export const MonthlyArchiveView: React.FC = () => {
-  const { allMonthsArchive, selectedMonth, setSelectedMonth, setActiveTab, currency, showToast } = useApp();
+  const { allMonthsArchive, selectedMonth, setSelectedMonth, setActiveTab, currency, showToast, isPrivacyMode } = useApp();
   const [monthFilter, setMonthFilter] = useState('all');
 
   const handleSelectMonth = (monthKey: string) => {
@@ -108,7 +108,7 @@ export const MonthlyArchiveView: React.FC = () => {
                     مبيعات هذا الشهر
                   </span>
                   <span className="font-black font-mono-num text-blue-700 dark:text-blue-300 text-xs sm:text-sm block whitespace-nowrap">
-                    {formatCurrency(month.newSales, currency)}
+                    {isPrivacyMode ? '*****' : formatCurrency(month.newSales, currency)}
                   </span>
                   <span className="text-[10px] text-blue-600/80 dark:text-blue-400/80 font-mono-num font-semibold mt-0.5 block">
                     {month.invoicesCount} فاتورة بيع
@@ -121,7 +121,7 @@ export const MonthlyArchiveView: React.FC = () => {
                     تحصيلات هذا الشهر
                   </span>
                   <span className="font-black font-mono-num text-emerald-600 dark:text-emerald-400 text-xs sm:text-sm block whitespace-nowrap">
-                    +{formatCurrency(month.newCollections, currency)}
+                    {isPrivacyMode ? '*****' : `+${formatCurrency(month.newCollections, currency)}`}
                   </span>
                   <span className="text-[10px] text-emerald-600/80 dark:text-emerald-400/80 font-mono-num font-semibold mt-0.5 block">
                     {month.paymentsCount} دفعة تحصيل
@@ -134,7 +134,7 @@ export const MonthlyArchiveView: React.FC = () => {
                     مسحوبات الشهر
                   </span>
                   <span className="font-black font-mono-num text-orange-600 dark:text-orange-400 text-xs sm:text-sm block whitespace-nowrap">
-                    -{formatCurrency(month.newExpenses, currency)}
+                    {isPrivacyMode ? '*****' : `-${formatCurrency(month.newExpenses, currency)}`}
                   </span>
                   <span className="text-[10px] text-orange-600/80 dark:text-orange-400/80 font-mono-num font-semibold mt-0.5 block">
                     {month.expensesCount} عملية سحب
@@ -147,7 +147,7 @@ export const MonthlyArchiveView: React.FC = () => {
                     صافي التحصيل الفعلي
                   </span>
                   <span className="font-black font-mono-num text-teal-700 dark:text-teal-400 text-xs sm:text-sm block whitespace-nowrap">
-                    {formatCurrency(month.netCollections, currency)}
+                    {isPrivacyMode ? '*****' : formatCurrency(month.netCollections, currency)}
                   </span>
                   <span className="text-[10px] text-teal-600/80 dark:text-teal-400/80 font-mono-num font-semibold mt-0.5 block">
                     {month.paymentsCount + month.expensesCount} حركة نقدية
@@ -160,7 +160,7 @@ export const MonthlyArchiveView: React.FC = () => {
                     ديون مرحلة سابقة
                   </span>
                   <span className="font-black font-mono-num text-amber-700 dark:text-amber-400 text-xs sm:text-sm block whitespace-nowrap">
-                    {formatCurrency(month.carriedForwardDebt, currency)}
+                    {isPrivacyMode ? '*****' : formatCurrency(month.carriedForwardDebt, currency)}
                   </span>
                 </div>
 
@@ -170,7 +170,7 @@ export const MonthlyArchiveView: React.FC = () => {
                     صافي الدين النهائي
                   </span>
                   <span className="font-black font-mono-num text-rose-600 dark:text-rose-400 text-xs sm:text-sm block whitespace-nowrap">
-                    {formatCurrency(month.endingDebt, currency)}
+                    {isPrivacyMode ? '*****' : formatCurrency(month.endingDebt, currency)}
                   </span>
                 </div>
 
@@ -182,7 +182,7 @@ export const MonthlyArchiveView: React.FC = () => {
                   </div>
                   <div className="flex items-baseline justify-between gap-2">
                     <span className="font-black font-mono-num text-purple-700 dark:text-purple-300 text-xs sm:text-sm whitespace-nowrap">
-                      {formatCurrency(month.discountsTotal, currency)}
+                      {isPrivacyMode ? '*****' : formatCurrency(month.discountsTotal, currency)}
                     </span>
                     <span className="text-[10px] text-purple-600/90 dark:text-purple-400/90 font-mono-num font-bold whitespace-nowrap">
                       {month.discountsCount} عملية خصم خلال الشهر
