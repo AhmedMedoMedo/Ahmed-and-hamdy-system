@@ -103,6 +103,26 @@ export const MerchantsView: React.FC<MerchantsViewProps> = ({
     message: '',
   });
 
+  const formatDaysAndHours = (totalDays: number): string => {
+    const safeDays = Math.max(0, Number(totalDays) || 0);
+    let days = Math.floor(safeDays);
+    let hours = Math.round((safeDays - days) * 24);
+    if (hours >= 24) {
+      days += 1;
+      hours = 0;
+    }
+    if (days > 0 && hours > 0) {
+      return `${days} يوم و ${hours} ساعة`;
+    }
+    if (days > 0 && hours === 0) {
+      return `${days} يوم`;
+    }
+    if (days === 0 && hours > 0) {
+      return `${hours} ساعة`;
+    }
+    return 'أقل من ساعة ⚡';
+  };
+
   const resolveRecordMonthKey = (monthKey?: string, date?: string): string => {
     const cleanMonth = (monthKey || '').trim();
     if (/^\d{4}-\d{2}$/.test(cleanMonth)) {
@@ -304,7 +324,7 @@ export const MerchantsView: React.FC<MerchantsViewProps> = ({
     return map;
   }, [invoices, payments, orders, merchants, topBuyersMonth, selectedMonth]);
 
-  // Monthly repayment commitment & speed stats for Fastest Payers tab (selected month only)
+  // Monthly repayment cadence, speed & delay stats for Fastest Payers tab (selected month only)
   const monthlyRepaymentByMerchant = useMemo(() => {
     const map: Record<
       string,
@@ -312,12 +332,15 @@ export const MerchantsView: React.FC<MerchantsViewProps> = ({
         monthlyPayments: number;
         paymentsCount: number;
         repaymentRate: number;
-        avgDays: number;
+        avgDaysBetweenPayments: number;
+        daysSinceLastPayment: number;
       }
     > = {};
 
     const targetMonth = (topBuyersMonth || selectedMonth || '').trim();
     if (!targetMonth) return map;
+
+    const MS_PER_DAY = 1000 * 60 * 60 * 24;
 
     const toNumericAmount = (value: unknown): number => {
       if (typeof value === 'number') {
@@ -347,6 +370,31 @@ export const MerchantsView: React.FC<MerchantsViewProps> = ({
       return 0;
     };
 
+    const parseTimestampMs = (dateStr?: string, createdAt?: string): number => {
+      const cleanDate = (dateStr || '').trim().slice(0, 10);
+      if (createdAt) {
+        const parsed = new Date(createdAt);
+        if (!Number.isNaN(parsed.getTime())) {
+          const createdDayKey = `${parsed.getFullYear()}-${String(parsed.getMonth() + 1).padStart(2, '0')}-${String(parsed.getDate()).padStart(2, '0')}`;
+          if (!cleanDate || cleanDate === createdDayKey) {
+            return parsed.getTime();
+          }
+        }
+      }
+      return parseDayMs(dateStr, createdAt);
+    };
+
+    // Reference timestamp for measuring delay since last payment:
+    // current time (if targetMonth is current/future month) or end of targetMonth (if past month)
+    const now = new Date();
+    const nowMs = now.getTime();
+    const currentMonthKey = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}`;
+    let refEndMs = nowMs;
+    if (targetMonth < currentMonthKey && /^\d{4}-\d{2}$/.test(targetMonth)) {
+      const [ty, tm] = targetMonth.split('-').map(Number);
+      refEndMs = new Date(ty, tm, 0, 23, 59, 59).getTime(); // end of last day of targetMonth
+    }
+
     const resolveMerchantId = (targetId?: string, targetName?: string): string => {
       if (targetId && merchants.some((m) => m.id === targetId)) {
         return targetId;
@@ -368,6 +416,7 @@ export const MerchantsView: React.FC<MerchantsViewProps> = ({
       kind: 'debit' | 'credit';
       monthKey: string;
       dateMs: number;
+      timeMs: number;
       createdAt: string;
       amount: number;
     };
@@ -391,6 +440,7 @@ export const MerchantsView: React.FC<MerchantsViewProps> = ({
         kind: 'debit',
         monthKey: resolveRecordMonthKey(inv.monthKey, inv.date),
         dateMs: parseDayMs(inv.date, inv.createdAt),
+        timeMs: parseTimestampMs(inv.date, inv.createdAt),
         createdAt: inv.createdAt || inv.date || '',
         amount: amt,
       });
@@ -414,6 +464,7 @@ export const MerchantsView: React.FC<MerchantsViewProps> = ({
         kind: 'debit',
         monthKey: resolveRecordMonthKey(ord.monthKey, ord.date),
         dateMs: parseDayMs(ord.date, ord.createdAt),
+        timeMs: parseTimestampMs(ord.date, ord.createdAt),
         createdAt: ord.createdAt || ord.date || '',
         amount: amt,
       });
@@ -441,6 +492,7 @@ export const MerchantsView: React.FC<MerchantsViewProps> = ({
           kind: 'debit',
           monthKey: resolveRecordMonthKey(pay.monthKey, pay.date),
           dateMs: parseDayMs(pay.date, pay.createdAt),
+          timeMs: parseTimestampMs(pay.date, pay.createdAt),
           createdAt: pay.createdAt || pay.date || '',
           amount: amt,
         });
@@ -457,23 +509,27 @@ export const MerchantsView: React.FC<MerchantsViewProps> = ({
         kind: 'credit',
         monthKey: resolveRecordMonthKey(pay.monthKey, pay.date),
         dateMs: parseDayMs(pay.date, pay.createdAt),
+        timeMs: parseTimestampMs(pay.date, pay.createdAt),
         createdAt: pay.createdAt || pay.date || '',
         amount: amt,
       });
     });
 
-    const MS_PER_DAY = 1000 * 60 * 60 * 24;
-
     Object.entries(ledgerByMerchant).forEach(([mId, entries]) => {
       let monthlyPayments = 0;
-      let paymentsCount = 0;
       let priorDebt = 0;
       let monthlyDebits = 0;
+
+      const monthCredits: LedgerEntry[] = [];
+      const debitsUpToTarget: LedgerEntry[] = [];
 
       entries.forEach((entry) => {
         if (entry.kind === 'credit' && entry.monthKey === targetMonth) {
           monthlyPayments += entry.amount;
-          paymentsCount += 1;
+          monthCredits.push(entry);
+        }
+        if (entry.kind === 'debit' && (!entry.monthKey || entry.monthKey <= targetMonth)) {
+          debitsUpToTarget.push(entry);
         }
         if (entry.monthKey && entry.monthKey < targetMonth) {
           priorDebt += entry.kind === 'debit' ? entry.amount : -entry.amount;
@@ -482,66 +538,85 @@ export const MerchantsView: React.FC<MerchantsViewProps> = ({
         }
       });
 
+      const paymentsCount = monthCredits.length;
       if (monthlyPayments <= 0 || paymentsCount === 0) return;
 
-      // Chronological FIFO matching to measure weighted average days between debt creation and payment
-      const sorted = [...entries].sort((a, b) => {
+      // Sort target month payments chronologically ascending by date & createdAt
+      monthCredits.sort((a, b) => {
         if (a.dateMs !== b.dateMs) return a.dateMs - b.dateMs;
-        if (a.kind !== b.kind) return a.kind === 'debit' ? -1 : 1; // debits before credits on same day
+        if (a.timeMs !== b.timeMs) return a.timeMs - b.timeMs;
         return a.createdAt.localeCompare(b.createdAt);
-      });
-
-      const openTranches: { dateMs: number; remaining: number }[] = [];
-      let weightedDaysSum = 0;
-      let targetMonthPaidConsumed = 0;
-
-      sorted.forEach((entry) => {
-        if (entry.monthKey && entry.monthKey > targetMonth) return;
-
-        if (entry.kind === 'debit') {
-          openTranches.push({ dateMs: entry.dateMs, remaining: entry.amount });
-        } else {
-          let leftToAllocate = entry.amount;
-          const isTargetCredit = entry.monthKey === targetMonth;
-
-          while (leftToAllocate > 0.001 && openTranches.length > 0) {
-            const head = openTranches[0];
-            const used = Math.min(head.remaining, leftToAllocate);
-            if (isTargetCredit && entry.dateMs > 0 && head.dateMs > 0) {
-              const diffDays = Math.max(0, Math.round((entry.dateMs - head.dateMs) / MS_PER_DAY));
-              weightedDaysSum += diffDays * used;
-              targetMonthPaidConsumed += used;
-            }
-            head.remaining -= used;
-            leftToAllocate -= used;
-            if (head.remaining <= 0.001) {
-              openTranches.shift();
-            }
-          }
-
-          if (isTargetCredit && leftToAllocate > 0.001) {
-            targetMonthPaidConsumed += leftToAllocate;
-          }
-        }
       });
 
       const dueForRate = Math.max(0, priorDebt) + monthlyDebits;
       const repaymentRate =
         dueForRate > 0 ? Math.min(100, Math.round((monthlyPayments / dueForRate) * 100)) : 100;
-      const rawAvgDays =
-        targetMonthPaidConsumed > 0 ? weightedDaysSum / targetMonthPaidConsumed : 0;
-      const avgDays = Math.round(rawAvgDays * 10) / 10;
+      const hasRemainingDebt =
+        (merchantBalances[mId]?.currentDebt || 0) > 0 || dueForRate - monthlyPayments > 0.01;
+
+      const lastPayment = monthCredits[monthCredits.length - 1];
+      const lastPaymentEffectiveMs = lastPayment.timeMs || lastPayment.dateMs;
+      const daysSinceLastPayment =
+        lastPaymentEffectiveMs > 0 && refEndMs > lastPaymentEffectiveMs
+          ? Math.max(0, (refEndMs - lastPaymentEffectiveMs) / MS_PER_DAY)
+          : 0;
+
+      let avgDaysBetweenPayments = 0;
+
+      if (paymentsCount >= 2) {
+        // Measure exact day + hour gaps between each consecutive payment pair
+        let totalGapDays = 0;
+        for (let i = 1; i < monthCredits.length; i++) {
+          const prev = monthCredits[i - 1];
+          const curr = monthCredits[i];
+          const prevMs = prev.timeMs || prev.dateMs;
+          const currMs = curr.timeMs || curr.dateMs;
+          if (currMs > 0 && prevMs > 0) {
+            const gapDays = Math.max(0, (currMs - prevMs) / MS_PER_DAY);
+            totalGapDays += gapDays;
+          }
+        }
+        avgDaysBetweenPayments = totalGapDays / (paymentsCount - 1);
+      } else {
+        // Single payment in the month: gap from latest preceding debit (or waiting period since payment if debt remains)
+        const singlePay = monthCredits[0];
+        const singlePayMs = singlePay.timeMs || singlePay.dateMs;
+        let latestPrecedingDebitMs = 0;
+        debitsUpToTarget.forEach((deb) => {
+          const debMs = deb.timeMs || deb.dateMs;
+          if (debMs > 0 && debMs <= singlePayMs && debMs > latestPrecedingDebitMs) {
+            latestPrecedingDebitMs = debMs;
+          }
+        });
+
+        const waitFromDebit =
+          latestPrecedingDebitMs > 0 && singlePayMs > 0
+            ? Math.max(0, (singlePayMs - latestPrecedingDebitMs) / MS_PER_DAY)
+            : 0;
+
+        const effectiveWait =
+          latestPrecedingDebitMs > 0
+            ? hasRemainingDebt
+              ? Math.max(waitFromDebit, daysSinceLastPayment)
+              : waitFromDebit
+            : hasRemainingDebt
+            ? daysSinceLastPayment
+            : 0;
+
+        avgDaysBetweenPayments = effectiveWait;
+      }
 
       map[mId] = {
         monthlyPayments,
         paymentsCount,
         repaymentRate,
-        avgDays,
+        avgDaysBetweenPayments,
+        daysSinceLastPayment,
       };
     });
 
     return map;
-  }, [invoices, payments, orders, merchants, topBuyersMonth, selectedMonth]);
+  }, [invoices, payments, orders, merchants, merchantBalances, topBuyersMonth, selectedMonth]);
 
   // Filtered merchants
   const filteredMerchants = useMemo(() => {
@@ -586,21 +661,50 @@ export const MerchantsView: React.FC<MerchantsViewProps> = ({
     if (filterType === 'fastest_payers') {
       const merchantsList = baseFiltered.map((merchant) => {
         const stats = monthlyRepaymentByMerchant[merchant.id];
+        const hasDebt = (merchantBalances[merchant.id]?.currentDebt || 0) > 0;
+        const paymentsCount = Number(stats?.paymentsCount || 0);
+        const avgDaysBetweenPayments = Number(stats?.avgDaysBetweenPayments ?? 9999);
+        const daysSinceLastPayment = Number(stats?.daysSinceLastPayment ?? 0);
+        const isDelayed = Boolean(hasDebt && daysSinceLastPayment > 7);
+
+        // Priority tiers:
+        // 0: Active regular payers (2+ payments with short interval <= 7 days, not stalled)
+        // 1: Fast single-payment payers (1 payment within <= 7 days, not stalled)
+        // 2: Wide intervals (> 7 days between payments) or delayed > 7 days while owing debt
+        const tier =
+          isDelayed || avgDaysBetweenPayments > 7
+            ? 2
+            : paymentsCount >= 2
+            ? 0
+            : 1;
+
         return {
           merchant,
+          tier,
+          isDelayed,
+          avgDaysBetweenPayments,
+          daysSinceLastPayment,
           repaymentRate: Number(stats?.repaymentRate || 0),
-          avgDays: Number(stats?.avgDays ?? 9999),
           monthlyPayments: Number(stats?.monthlyPayments || 0),
-          paymentsCount: Number(stats?.paymentsCount || 0),
+          paymentsCount,
         };
       });
 
       merchantsList.sort((a, b) => {
+        if (a.tier !== b.tier) {
+          return a.tier - b.tier;
+        }
+        if (a.tier === 2 && a.isDelayed !== b.isDelayed) {
+          return Number(a.isDelayed) - Number(b.isDelayed);
+        }
+        if (Math.abs(a.avgDaysBetweenPayments - b.avgDaysBetweenPayments) > 0.05) {
+          return a.avgDaysBetweenPayments - b.avgDaysBetweenPayments;
+        }
+        if (a.isDelayed && b.isDelayed && a.daysSinceLastPayment !== b.daysSinceLastPayment) {
+          return a.daysSinceLastPayment - b.daysSinceLastPayment;
+        }
         if (b.repaymentRate !== a.repaymentRate) {
           return b.repaymentRate - a.repaymentRate;
-        }
-        if (a.avgDays !== b.avgDays) {
-          return a.avgDays - b.avgDays;
         }
         if (b.monthlyPayments !== a.monthlyPayments) {
           return b.monthlyPayments - a.monthlyPayments;
@@ -1067,15 +1171,18 @@ export const MerchantsView: React.FC<MerchantsViewProps> = ({
             monthlyPayments: 0,
             paymentsCount: 0,
             repaymentRate: 0,
-            avgDays: 0,
+            avgDaysBetweenPayments: 0,
+            daysSinceLastPayment: 0,
           };
-          const formattedAvgDays = Number.isInteger(repaymentStats.avgDays)
-            ? repaymentStats.avgDays
-            : repaymentStats.avgDays.toFixed(1);
-          const speedLabel =
-            repaymentStats.avgDays <= 0.4
-              ? 'سداد فوري ⚡'
-              : `متوسط السداد: ${formattedAvgDays} يوم`;
+          const formattedCadenceDuration = formatDaysAndHours(repaymentStats.avgDaysBetweenPayments);
+          const cadenceLabel =
+            repaymentStats.paymentsCount >= 2
+              ? formattedCadenceDuration === 'أقل من ساعة ⚡'
+                ? 'دفعات متتالية (أقل من ساعة ⚡)'
+                : `كل ${formattedCadenceDuration} دفعة`
+              : `دفعة واحدة (سداد خلال ${formattedCadenceDuration})`;
+          const formattedDelayDuration = formatDaysAndHours(repaymentStats.daysSinceLastPayment);
+          const isPaymentDelayed = hasDebt && repaymentStats.daysSinceLastPayment > 7;
           const withdrawalDetailsText =
             withdrawalStats.debtIncreaseCount > 0 && withdrawalStats.salesInvoicesCount > 0
               ? `(${withdrawalStats.salesInvoicesCount} فاتورة + ${withdrawalStats.debtIncreaseCount} زيادة دين)`
@@ -1157,7 +1264,7 @@ export const MerchantsView: React.FC<MerchantsViewProps> = ({
                 </div>
               )}
 
-              {/* Monthly Repayment Commitment & Speed Highlight in Fastest Payers Mode */}
+              {/* Monthly Repayment Cadence & Delay Highlight in Fastest Payers Mode */}
               {isFastestPayersMode && (
                 <div className="mb-2 px-3 py-2 rounded-xl bg-cyan-500/10 border border-cyan-500/30 space-y-1.5 text-xs">
                   <div className="flex items-center justify-between gap-2">
@@ -1176,13 +1283,20 @@ export const MerchantsView: React.FC<MerchantsViewProps> = ({
                       </span>
                     </div>
                   </div>
-                  <div className="flex items-center justify-between gap-2 pt-1 border-t border-cyan-500/20 text-[11px] font-bold">
-                    <span className="text-emerald-700 dark:text-emerald-400 font-mono-num">
-                      نسبة السداد {repaymentStats.repaymentRate}%
+                  <div className="flex flex-wrap items-center justify-between gap-1.5 pt-1 border-t border-cyan-500/20 text-[11px] font-bold">
+                    <span className="text-cyan-800 dark:text-cyan-200 font-mono-num">
+                      {cadenceLabel}
                     </span>
-                    <span className="text-cyan-700 dark:text-cyan-300 font-mono-num">
-                      {speedLabel}
-                    </span>
+                    <div className="flex items-center gap-1.5">
+                      <span className="text-emerald-700 dark:text-emerald-400 font-mono-num">
+                        نسبة السداد {repaymentStats.repaymentRate}%
+                      </span>
+                      {isPaymentDelayed && (
+                        <span className="px-1.5 py-0.5 rounded-md bg-rose-500/15 text-rose-700 dark:text-rose-300 border border-rose-500/30 text-[10px] font-bold font-mono-num">
+                          متأخر منذ {formattedDelayDuration}
+                        </span>
+                      )}
+                    </div>
                   </div>
                 </div>
               )}
