@@ -19,7 +19,8 @@ import {
   TrendingUp,
   Clock,
   Trophy,
-  Calendar
+  Calendar,
+  Zap
 } from 'lucide-react';
 
 interface MerchantsViewProps {
@@ -62,7 +63,7 @@ export const MerchantsView: React.FC<MerchantsViewProps> = ({
   } = useApp();
 
   const [searchTerm, setSearchTerm] = useState('');
-  const [filterType, setFilterType] = useState<'all' | 'debt' | 'settled' | 'top_buyers'>('all');
+  const [filterType, setFilterType] = useState<'all' | 'debt' | 'settled' | 'top_buyers' | 'fastest_payers'>('all');
   const [topBuyersMonth, setTopBuyersMonth] = useState<string>(selectedMonth);
 
   useEffect(() => {
@@ -127,11 +128,8 @@ export const MerchantsView: React.FC<MerchantsViewProps> = ({
       if (mKey) monthSet.add(mKey);
     });
     payments.forEach((pay) => {
-      const payAny = pay as Payment & { type?: string; category?: string; isDebtIncrease?: boolean };
-      if (payAny.type === 'debt_increase' || payAny.category === 'debt_increase' || payAny.isDebtIncrease) {
-        const mKey = resolveRecordMonthKey(pay.monthKey, pay.date);
-        if (mKey) monthSet.add(mKey);
-      }
+      const mKey = resolveRecordMonthKey(pay.monthKey, pay.date);
+      if (mKey) monthSet.add(mKey);
     });
     orders.forEach((ord) => {
       const orderAmount =
@@ -306,6 +304,245 @@ export const MerchantsView: React.FC<MerchantsViewProps> = ({
     return map;
   }, [invoices, payments, orders, merchants, topBuyersMonth, selectedMonth]);
 
+  // Monthly repayment commitment & speed stats for Fastest Payers tab (selected month only)
+  const monthlyRepaymentByMerchant = useMemo(() => {
+    const map: Record<
+      string,
+      {
+        monthlyPayments: number;
+        paymentsCount: number;
+        repaymentRate: number;
+        avgDays: number;
+      }
+    > = {};
+
+    const targetMonth = (topBuyersMonth || selectedMonth || '').trim();
+    if (!targetMonth) return map;
+
+    const toNumericAmount = (value: unknown): number => {
+      if (typeof value === 'number') {
+        return Number.isFinite(value) ? value : 0;
+      }
+      if (typeof value === 'string') {
+        const cleaned = value.replace(/,/g, '').trim();
+        const parsed = Number(cleaned);
+        return Number.isFinite(parsed) ? parsed : 0;
+      }
+      return 0;
+    };
+
+    const parseDayMs = (dateStr?: string, createdAt?: string): number => {
+      const clean = (dateStr || '').trim();
+      if (/^\d{4}-\d{2}-\d{2}/.test(clean)) {
+        const [y, m, d] = clean.slice(0, 10).split('-').map(Number);
+        if (y && m && d) return new Date(y, m - 1, d).getTime();
+      }
+      const fallback = createdAt || clean;
+      if (fallback) {
+        const parsed = new Date(fallback);
+        if (!Number.isNaN(parsed.getTime())) {
+          return new Date(parsed.getFullYear(), parsed.getMonth(), parsed.getDate()).getTime();
+        }
+      }
+      return 0;
+    };
+
+    const resolveMerchantId = (targetId?: string, targetName?: string): string => {
+      if (targetId && merchants.some((m) => m.id === targetId)) {
+        return targetId;
+      }
+      const trimmedName = (targetName || '').trim().toLowerCase();
+      if (trimmedName) {
+        const matched = merchants.find((m) => m.name.trim().toLowerCase() === trimmedName);
+        if (matched) return matched.id;
+      }
+      const trimmedId = (targetId || '').trim().toLowerCase();
+      if (trimmedId) {
+        const matched = merchants.find((m) => m.name.trim().toLowerCase() === trimmedId);
+        if (matched) return matched.id;
+      }
+      return targetId || '';
+    };
+
+    type LedgerEntry = {
+      kind: 'debit' | 'credit';
+      monthKey: string;
+      dateMs: number;
+      createdAt: string;
+      amount: number;
+    };
+
+    const ledgerByMerchant: Record<string, LedgerEntry[]> = {};
+    const ensureLedger = (mId: string) => {
+      if (!ledgerByMerchant[mId]) ledgerByMerchant[mId] = [];
+      return ledgerByMerchant[mId];
+    };
+
+    invoices.forEach((inv) => {
+      const mId = resolveMerchantId(inv.merchantId, inv.merchantName);
+      if (!mId || mId === 'general_deposit') return;
+      const invAny = inv as Invoice & { totalAmount?: unknown; amount?: unknown };
+      const amt = Math.max(
+        0,
+        toNumericAmount(inv.total) || toNumericAmount(invAny.totalAmount) || toNumericAmount(invAny.amount)
+      );
+      if (amt <= 0) return;
+      ensureLedger(mId).push({
+        kind: 'debit',
+        monthKey: resolveRecordMonthKey(inv.monthKey, inv.date),
+        dateMs: parseDayMs(inv.date, inv.createdAt),
+        createdAt: inv.createdAt || inv.date || '',
+        amount: amt,
+      });
+    });
+
+    orders.forEach((ord) => {
+      const hasLinkedInvoice = invoices.some(
+        (inv) =>
+          inv.orderId === ord.id ||
+          (Boolean(ord.orderNumber) && Boolean(inv.notes?.includes(ord.orderNumber)))
+      );
+      if (hasLinkedInvoice) return;
+      const amt =
+        ord.status === 'delivered'
+          ? toNumericAmount(ord.deliveredTotalAmount) || toNumericAmount(ord.totalEstimatedAmount)
+          : toNumericAmount(ord.deliveredTotalAmount);
+      if (amt <= 0) return;
+      const mId = resolveMerchantId(ord.merchantId, ord.merchantName);
+      if (!mId || mId === 'general_deposit') return;
+      ensureLedger(mId).push({
+        kind: 'debit',
+        monthKey: resolveRecordMonthKey(ord.monthKey, ord.date),
+        dateMs: parseDayMs(ord.date, ord.createdAt),
+        createdAt: ord.createdAt || ord.date || '',
+        amount: amt,
+      });
+    });
+
+    payments.forEach((pay) => {
+      const payAny = pay as Payment & {
+        type?: string;
+        category?: string;
+        totalAmount?: unknown;
+        isDebtIncrease?: boolean;
+      };
+      const isDebtIncrease = Boolean(
+        payAny.type === 'debt_increase' ||
+          payAny.category === 'debt_increase' ||
+          payAny.isDebtIncrease
+      );
+      const mId = resolveMerchantId(pay.merchantId, pay.merchantName);
+      if (!mId || mId === 'general_deposit') return;
+
+      if (isDebtIncrease) {
+        const amt = Math.max(0, toNumericAmount(payAny.totalAmount) || toNumericAmount(pay.amount));
+        if (amt <= 0) return;
+        ensureLedger(mId).push({
+          kind: 'debit',
+          monthKey: resolveRecordMonthKey(pay.monthKey, pay.date),
+          dateMs: parseDayMs(pay.date, pay.createdAt),
+          createdAt: pay.createdAt || pay.date || '',
+          amount: amt,
+        });
+        return;
+      }
+
+      if (pay.isDiscount || payAny.type === 'discount' || payAny.category === 'discount') {
+        return;
+      }
+
+      const amt = Math.max(0, toNumericAmount(pay.amount));
+      if (amt <= 0) return;
+      ensureLedger(mId).push({
+        kind: 'credit',
+        monthKey: resolveRecordMonthKey(pay.monthKey, pay.date),
+        dateMs: parseDayMs(pay.date, pay.createdAt),
+        createdAt: pay.createdAt || pay.date || '',
+        amount: amt,
+      });
+    });
+
+    const MS_PER_DAY = 1000 * 60 * 60 * 24;
+
+    Object.entries(ledgerByMerchant).forEach(([mId, entries]) => {
+      let monthlyPayments = 0;
+      let paymentsCount = 0;
+      let priorDebt = 0;
+      let monthlyDebits = 0;
+
+      entries.forEach((entry) => {
+        if (entry.kind === 'credit' && entry.monthKey === targetMonth) {
+          monthlyPayments += entry.amount;
+          paymentsCount += 1;
+        }
+        if (entry.monthKey && entry.monthKey < targetMonth) {
+          priorDebt += entry.kind === 'debit' ? entry.amount : -entry.amount;
+        } else if (entry.monthKey === targetMonth && entry.kind === 'debit') {
+          monthlyDebits += entry.amount;
+        }
+      });
+
+      if (monthlyPayments <= 0 || paymentsCount === 0) return;
+
+      // Chronological FIFO matching to measure weighted average days between debt creation and payment
+      const sorted = [...entries].sort((a, b) => {
+        if (a.dateMs !== b.dateMs) return a.dateMs - b.dateMs;
+        if (a.kind !== b.kind) return a.kind === 'debit' ? -1 : 1; // debits before credits on same day
+        return a.createdAt.localeCompare(b.createdAt);
+      });
+
+      const openTranches: { dateMs: number; remaining: number }[] = [];
+      let weightedDaysSum = 0;
+      let targetMonthPaidConsumed = 0;
+
+      sorted.forEach((entry) => {
+        if (entry.monthKey && entry.monthKey > targetMonth) return;
+
+        if (entry.kind === 'debit') {
+          openTranches.push({ dateMs: entry.dateMs, remaining: entry.amount });
+        } else {
+          let leftToAllocate = entry.amount;
+          const isTargetCredit = entry.monthKey === targetMonth;
+
+          while (leftToAllocate > 0.001 && openTranches.length > 0) {
+            const head = openTranches[0];
+            const used = Math.min(head.remaining, leftToAllocate);
+            if (isTargetCredit && entry.dateMs > 0 && head.dateMs > 0) {
+              const diffDays = Math.max(0, Math.round((entry.dateMs - head.dateMs) / MS_PER_DAY));
+              weightedDaysSum += diffDays * used;
+              targetMonthPaidConsumed += used;
+            }
+            head.remaining -= used;
+            leftToAllocate -= used;
+            if (head.remaining <= 0.001) {
+              openTranches.shift();
+            }
+          }
+
+          if (isTargetCredit && leftToAllocate > 0.001) {
+            targetMonthPaidConsumed += leftToAllocate;
+          }
+        }
+      });
+
+      const dueForRate = Math.max(0, priorDebt) + monthlyDebits;
+      const repaymentRate =
+        dueForRate > 0 ? Math.min(100, Math.round((monthlyPayments / dueForRate) * 100)) : 100;
+      const rawAvgDays =
+        targetMonthPaidConsumed > 0 ? weightedDaysSum / targetMonthPaidConsumed : 0;
+      const avgDays = Math.round(rawAvgDays * 10) / 10;
+
+      map[mId] = {
+        monthlyPayments,
+        paymentsCount,
+        repaymentRate,
+        avgDays,
+      };
+    });
+
+    return map;
+  }, [invoices, payments, orders, merchants, topBuyersMonth, selectedMonth]);
+
   // Filtered merchants
   const filteredMerchants = useMemo(() => {
     const baseFiltered = merchants.filter(m => {
@@ -322,6 +559,10 @@ export const MerchantsView: React.FC<MerchantsViewProps> = ({
       if (filterType === 'top_buyers') {
         const stats = monthlyWithdrawalsByMerchant[m.id];
         return Boolean(stats && Number(stats.monthlyWithdrawals) > 0);
+      }
+      if (filterType === 'fastest_payers') {
+        const stats = monthlyRepaymentByMerchant[m.id];
+        return Boolean(stats && Number(stats.monthlyPayments) > 0);
       }
       return true;
     });
@@ -342,8 +583,36 @@ export const MerchantsView: React.FC<MerchantsViewProps> = ({
       return merchantsList.map((entry) => entry.merchant);
     }
 
+    if (filterType === 'fastest_payers') {
+      const merchantsList = baseFiltered.map((merchant) => {
+        const stats = monthlyRepaymentByMerchant[merchant.id];
+        return {
+          merchant,
+          repaymentRate: Number(stats?.repaymentRate || 0),
+          avgDays: Number(stats?.avgDays ?? 9999),
+          monthlyPayments: Number(stats?.monthlyPayments || 0),
+          paymentsCount: Number(stats?.paymentsCount || 0),
+        };
+      });
+
+      merchantsList.sort((a, b) => {
+        if (b.repaymentRate !== a.repaymentRate) {
+          return b.repaymentRate - a.repaymentRate;
+        }
+        if (a.avgDays !== b.avgDays) {
+          return a.avgDays - b.avgDays;
+        }
+        if (b.monthlyPayments !== a.monthlyPayments) {
+          return b.monthlyPayments - a.monthlyPayments;
+        }
+        return b.paymentsCount - a.paymentsCount;
+      });
+
+      return merchantsList.map((entry) => entry.merchant);
+    }
+
     return baseFiltered;
-  }, [merchants, searchTerm, filterType, merchantBalances, monthlyWithdrawalsByMerchant]);
+  }, [merchants, searchTerm, filterType, merchantBalances, monthlyWithdrawalsByMerchant, monthlyRepaymentByMerchant]);
 
   // Handle open add/edit modal
   const handleOpenForm = (merchant?: Merchant) => {
@@ -674,7 +943,7 @@ export const MerchantsView: React.FC<MerchantsViewProps> = ({
         </div>
 
         {/* Status filter tabs */}
-        <div className="grid grid-cols-2 sm:grid-cols-4 gap-1.5 bg-slate-200/70 dark:bg-slate-800/80 p-1 rounded-xl text-xs">
+        <div className="grid grid-cols-2 sm:grid-cols-5 gap-1.5 bg-slate-200/70 dark:bg-slate-800/80 p-1 rounded-xl text-xs">
           <button
             type="button"
             onClick={() => setFilterType('all')}
@@ -716,19 +985,55 @@ export const MerchantsView: React.FC<MerchantsViewProps> = ({
             <Trophy className={`w-3.5 h-3.5 shrink-0 ${filterType === 'top_buyers' ? 'text-white' : 'text-amber-500 dark:text-amber-400'}`} />
             <span>الأكثر شراءً</span>
           </button>
+          <button
+            type="button"
+            onClick={() => setFilterType('fastest_payers')}
+            className={`col-span-2 sm:col-span-1 py-1.5 px-2 rounded-lg font-bold transition-all flex items-center justify-center gap-1 cursor-pointer ${
+              filterType === 'fastest_payers'
+                ? 'bg-cyan-600 text-white shadow-2xs'
+                : 'text-cyan-700 dark:text-cyan-400 hover:bg-cyan-500/10'
+            }`}
+          >
+            <Zap className={`w-3.5 h-3.5 shrink-0 ${filterType === 'fastest_payers' ? 'text-white' : 'text-cyan-500 dark:text-cyan-400'}`} />
+            <span>الأسرع سداداً</span>
+          </button>
         </div>
 
-        {/* Month Selector when Top Buyers mode is active */}
-        {filterType === 'top_buyers' && (
-          <div className="flex items-center justify-between gap-2 px-3 py-2 rounded-xl bg-amber-500/10 border border-amber-500/30 text-xs">
-            <div className="flex items-center gap-1.5 text-amber-800 dark:text-amber-300 font-bold">
-              <Calendar className="w-3.5 h-3.5 text-amber-600 dark:text-amber-400 shrink-0" />
-              <span>ترتيب المشتريات عن:</span>
+        {/* Month Selector when Top Buyers or Fastest Payers mode is active */}
+        {(filterType === 'top_buyers' || filterType === 'fastest_payers') && (
+          <div
+            className={`flex items-center justify-between gap-2 px-3 py-2 rounded-xl border text-xs ${
+              filterType === 'fastest_payers'
+                ? 'bg-cyan-500/10 border-cyan-500/30'
+                : 'bg-amber-500/10 border-amber-500/30'
+            }`}
+          >
+            <div
+              className={`flex items-center gap-1.5 font-bold ${
+                filterType === 'fastest_payers'
+                  ? 'text-cyan-800 dark:text-cyan-300'
+                  : 'text-amber-800 dark:text-amber-300'
+              }`}
+            >
+              <Calendar
+                className={`w-3.5 h-3.5 shrink-0 ${
+                  filterType === 'fastest_payers'
+                    ? 'text-cyan-600 dark:text-cyan-400'
+                    : 'text-amber-600 dark:text-amber-400'
+                }`}
+              />
+              <span>
+                {filterType === 'fastest_payers' ? 'ترتيب الالتزام بالسداد عن:' : 'ترتيب المشتريات عن:'}
+              </span>
             </div>
             <select
               value={topBuyersMonth}
               onChange={(e) => setTopBuyersMonth(e.target.value)}
-              className="px-2.5 py-1 rounded-lg border border-amber-300 dark:border-amber-700 bg-white dark:bg-slate-800 text-slate-900 dark:text-white font-bold text-xs focus:outline-none focus:border-amber-500 cursor-pointer"
+              className={`px-2.5 py-1 rounded-lg border bg-white dark:bg-slate-800 text-slate-900 dark:text-white font-bold text-xs focus:outline-none cursor-pointer ${
+                filterType === 'fastest_payers'
+                  ? 'border-cyan-300 dark:border-cyan-700 focus:border-cyan-500'
+                  : 'border-amber-300 dark:border-amber-700 focus:border-amber-500'
+              }`}
             >
               {availablePurchaseMonths.map((mKey) => (
                 <option key={mKey} value={mKey}>
@@ -750,12 +1055,27 @@ export const MerchantsView: React.FC<MerchantsViewProps> = ({
           };
           const hasDebt = balance.currentDebt > 0;
           const isTopBuyersMode = filterType === 'top_buyers';
+          const isFastestPayersMode = filterType === 'fastest_payers';
+          const isRankedMode = isTopBuyersMode || isFastestPayersMode;
           const withdrawalStats = monthlyWithdrawalsByMerchant[merchant.id] || {
             monthlyWithdrawals: 0,
             salesInvoicesCount: 0,
             debtIncreaseCount: 0,
             totalCount: 0,
           };
+          const repaymentStats = monthlyRepaymentByMerchant[merchant.id] || {
+            monthlyPayments: 0,
+            paymentsCount: 0,
+            repaymentRate: 0,
+            avgDays: 0,
+          };
+          const formattedAvgDays = Number.isInteger(repaymentStats.avgDays)
+            ? repaymentStats.avgDays
+            : repaymentStats.avgDays.toFixed(1);
+          const speedLabel =
+            repaymentStats.avgDays <= 0.4
+              ? 'سداد فوري ⚡'
+              : `متوسط السداد: ${formattedAvgDays} يوم`;
           const withdrawalDetailsText =
             withdrawalStats.debtIncreaseCount > 0 && withdrawalStats.salesInvoicesCount > 0
               ? `(${withdrawalStats.salesInvoicesCount} فاتورة + ${withdrawalStats.debtIncreaseCount} زيادة دين)`
@@ -779,6 +1099,8 @@ export const MerchantsView: React.FC<MerchantsViewProps> = ({
               className={`bg-white dark:bg-slate-800 rounded-2xl border p-3.5 shadow-2xs transition-all ${
                 isTopBuyersMode && rank === 1
                   ? 'border-amber-400/70 dark:border-amber-500/60 ring-1 ring-amber-400/20'
+                  : isFastestPayersMode && rank === 1
+                  ? 'border-cyan-400/70 dark:border-cyan-500/60 ring-1 ring-cyan-400/20'
                   : hasDebt 
                   ? 'border-rose-100 dark:border-rose-900/50 hover:border-rose-200 dark:hover:border-rose-800' 
                   : 'border-slate-200/80 dark:border-slate-700 hover:border-slate-300 dark:hover:border-slate-600'
@@ -786,7 +1108,7 @@ export const MerchantsView: React.FC<MerchantsViewProps> = ({
             >
               <div className="flex items-start justify-between gap-2 mb-2">
                 <div className="min-w-0 flex-1 flex items-start gap-2">
-                  {isTopBuyersMode && (
+                  {isRankedMode && (
                     <span
                       className={`px-2 py-0.5 rounded-lg border text-[11px] font-black font-mono-num shrink-0 mt-0.5 ${rankBadgeStyle}`}
                     >
@@ -830,6 +1152,36 @@ export const MerchantsView: React.FC<MerchantsViewProps> = ({
                     </span>
                     <span className="text-[10px] sm:text-[11px] text-amber-600/90 dark:text-amber-400/90 font-bold sm:mr-1 block sm:inline">
                       {withdrawalDetailsText}
+                    </span>
+                  </div>
+                </div>
+              )}
+
+              {/* Monthly Repayment Commitment & Speed Highlight in Fastest Payers Mode */}
+              {isFastestPayersMode && (
+                <div className="mb-2 px-3 py-2 rounded-xl bg-cyan-500/10 border border-cyan-500/30 space-y-1.5 text-xs">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-cyan-800 dark:text-cyan-300 font-bold flex items-center gap-1.5">
+                      <Zap className="w-3.5 h-3.5 text-cyan-600 dark:text-cyan-400 shrink-0" />
+                      <span>
+                        {`مسدد شهر ${formatMonthName(topBuyersMonth)}:`}
+                      </span>
+                    </span>
+                    <div className="font-mono-num text-left shrink-0">
+                      <span className="font-black text-cyan-700 dark:text-cyan-300 block sm:inline">
+                        {formatCurrency(repaymentStats.monthlyPayments, currency)}
+                      </span>
+                      <span className="text-[10px] sm:text-[11px] text-cyan-700/80 dark:text-cyan-400/90 font-bold sm:mr-1 block sm:inline">
+                        ({repaymentStats.paymentsCount} دفعة)
+                      </span>
+                    </div>
+                  </div>
+                  <div className="flex items-center justify-between gap-2 pt-1 border-t border-cyan-500/20 text-[11px] font-bold">
+                    <span className="text-emerald-700 dark:text-emerald-400 font-mono-num">
+                      نسبة السداد {repaymentStats.repaymentRate}%
+                    </span>
+                    <span className="text-cyan-700 dark:text-cyan-300 font-mono-num">
+                      {speedLabel}
                     </span>
                   </div>
                 </div>
@@ -928,6 +1280,16 @@ export const MerchantsView: React.FC<MerchantsViewProps> = ({
                 </h4>
                 <p className="text-xs text-slate-500 dark:text-slate-400 mt-1">
                   جرب اختيار شهر آخر من قائمة ترتيب المشتريات أعلاه.
+                </p>
+              </>
+            ) : filterType === 'fastest_payers' ? (
+              <>
+                <Zap className="w-8 h-8 text-cyan-400/70 mx-auto mb-2" />
+                <h4 className="font-bold text-slate-700 dark:text-slate-200 text-sm">
+                  {`لا توجد دفعات مسجلة في شهر ${formatMonthName(topBuyersMonth)}`}
+                </h4>
+                <p className="text-xs text-slate-500 dark:text-slate-400 mt-1">
+                  جرب اختيار شهر آخر من قائمة ترتيب الالتزام بالسداد أعلاه.
                 </p>
               </>
             ) : (
