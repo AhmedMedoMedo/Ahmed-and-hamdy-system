@@ -17,7 +17,8 @@ import {
   UserCheck, 
   Calendar,
   CheckCircle2,
-  Clock
+  Clock,
+  User
 } from 'lucide-react';
 
 export const RecycleBinView: React.FC = () => {
@@ -374,21 +375,29 @@ export const RecycleBinView: React.FC = () => {
 
                 {/* Footer details & Action Buttons */}
                 <div className="mt-3 pt-2.5 border-t border-slate-100 dark:border-slate-800/80 flex items-center justify-between gap-2 text-xs">
-                  {/* Deleted date */}
-                  <div className="flex items-center flex-wrap gap-1 text-[11px] text-slate-400 dark:text-slate-500">
-                    <Calendar className="w-3 h-3 shrink-0" />
-                    <span>
-                      {item.deletedAt ? `حُذف: ${formatDateArabic(item.deletedAt.slice(0, 10))}` : 'محذوف مؤقتاً'}
-                    </span>
-                    {item.deletedAt && (
-                      <>
-                        <span>•</span>
-                        <span className="flex items-center gap-0.5 text-[10px] text-slate-500 dark:text-slate-400 font-medium">
-                          <Clock className="w-3 h-3 text-slate-400 dark:text-slate-500" />
-                          {getTimeAgoArabic(item.deletedAt)}
-                        </span>
-                      </>
-                    )}
+                  {/* Deleted date & operator */}
+                  <div className="flex flex-col gap-1 min-w-0 flex-1">
+                    <div className="flex items-center flex-wrap gap-1 text-[11px] text-slate-400 dark:text-slate-500">
+                      <Calendar className="w-3 h-3 shrink-0" />
+                      <span>
+                        {item.deletedAt ? `حُذف: ${formatDateArabic(item.deletedAt.slice(0, 10))}` : 'محذوف مؤقتاً'}
+                      </span>
+                      {item.deletedAt && (
+                        <>
+                          <span>•</span>
+                          <span className="flex items-center gap-0.5 text-[10px] text-slate-500 dark:text-slate-400 font-medium">
+                            <Clock className="w-3 h-3 text-slate-400 dark:text-slate-500" />
+                            {getTimeAgoArabic(item.deletedAt)}
+                          </span>
+                        </>
+                      )}
+                    </div>
+                    <div className="flex items-center gap-1 text-[10.5px] text-amber-700/90 dark:text-amber-400/90 font-medium">
+                      <User className="w-3 h-3 shrink-0" />
+                      <span className="truncate">
+                        بواسطة: {item.deletedBy || item.createdBy || 'غير مسجل'}
+                      </span>
+                    </div>
                   </div>
 
                   {/* Actions */}

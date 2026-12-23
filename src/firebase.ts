@@ -31,7 +31,7 @@ try {
       localCache: persistentLocalCache({
         tabManager: persistentMultipleTabManager()
       }),
-      experimentalForceLongPolling: true,
+      experimentalAutoDetectLongPolling: true,
     },
     firebaseConfig.firestoreDatabaseId
   );
@@ -45,6 +45,43 @@ export const auth = getAuth(app);
 export const googleProvider = new GoogleAuthProvider();
 
 export const SMARTSCANNER_STORE_ID = 'smartscanner_main_store';
+
+let authReadyPromise: Promise<User | null> | null = null;
+
+export async function ensureFirebaseAuth(): Promise<User | null> {
+  if (auth.currentUser) {
+    return auth.currentUser;
+  }
+
+  if (authReadyPromise) {
+    return authReadyPromise;
+  }
+
+  authReadyPromise = new Promise<User | null>((resolve) => {
+    const unsubscribe = onAuthStateChanged(auth, async (user) => {
+      unsubscribe();
+      if (user) {
+        resolve(user);
+        return;
+      }
+      if (typeof navigator !== 'undefined' && !navigator.onLine) {
+        resolve(null);
+        return;
+      }
+      try {
+        const cred = await signInAnonymously(auth);
+        resolve(cred.user);
+      } catch (err) {
+        console.warn("Anonymous auth initialization warning:", err);
+        resolve(null);
+      }
+    });
+  }).finally(() => {
+    authReadyPromise = null;
+  });
+
+  return authReadyPromise;
+}
 
 export enum OperationType {
   CREATE = 'create',
@@ -98,6 +135,10 @@ export async function testConnection(): Promise<boolean> {
     return false;
   }
   try {
+    const user = await ensureFirebaseAuth();
+    if (!user) {
+      return false;
+    }
     await getDocFromServer(doc(db, 'test', 'connection'));
     return true;
   } catch (error) {

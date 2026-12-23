@@ -7,7 +7,7 @@ import {
   deleteDoc,
   onSnapshot,
 } from 'firebase/firestore';
-import { db, handleFirestoreError, OperationType } from '../firebase';
+import { db, ensureFirebaseAuth, handleFirestoreError, OperationType } from '../firebase';
 import {
   useAuth,
   DEFAULT_TENANT_PERMISSIONS,
@@ -75,10 +75,19 @@ export const TenantsManager: React.FC = () => {
   useEffect(() => {
     if (role !== 'admin') return;
 
-    const tenantsRef = collection(db, 'tenants');
-    const unsubscribe = onSnapshot(
-      tenantsRef,
-      (snapshot) => {
+    let cancelled = false;
+    let unsubscribe: (() => void) | undefined;
+
+    ensureFirebaseAuth().then((user) => {
+      if (cancelled || !user) {
+        if (!cancelled) setIsLoadingList(false);
+        return;
+      }
+
+      const tenantsRef = collection(db, 'tenants');
+      unsubscribe = onSnapshot(
+        tenantsRef,
+        (snapshot) => {
         const list: TenantData[] = snapshot.docs.map((docSnap) => {
           const data = docSnap.data();
           const rawPerms = (data.permissions || {}) as Record<string, unknown>;
@@ -118,9 +127,13 @@ export const TenantsManager: React.FC = () => {
           setFormError('تعذر تحميل قائمة المشتركين من قاعدة البيانات');
         }
       }
-    );
+      );
+    });
 
-    return () => unsubscribe();
+    return () => {
+      cancelled = true;
+      if (unsubscribe) unsubscribe();
+    };
   }, [role]);
 
   if (role !== 'admin') {

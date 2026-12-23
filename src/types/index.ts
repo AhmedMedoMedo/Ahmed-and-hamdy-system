@@ -12,6 +12,7 @@ export interface Merchant {
   notes: string;
   isDeleted?: boolean;
   deletedAt?: string;
+  deletedBy?: string;
   createdAt: string;
   updatedAt: string;
 }
@@ -26,6 +27,7 @@ export interface Product {
   notes?: string;
   isDeleted?: boolean;
   deletedAt?: string;
+  deletedBy?: string;
   createdAt: string;
   updatedAt: string;
 }
@@ -62,6 +64,7 @@ export interface Invoice {
   operatorName?: string;
   isDeleted?: boolean;
   deletedAt?: string;
+  deletedBy?: string;
   createdAt: string;
   updatedAt: string;
 }
@@ -84,6 +87,7 @@ export interface Payment {
   operatorName?: string;
   isDeleted?: boolean;
   deletedAt?: string;
+  deletedBy?: string;
   createdAt: string;
   updatedAt: string;
 }
@@ -118,6 +122,7 @@ export interface WorkOrder {
   createdBy?: string;
   isDeleted?: boolean;
   deletedAt?: string;
+  deletedBy?: string;
   createdAt: string;
   updatedAt: string;
 }
@@ -130,6 +135,7 @@ export interface PersonalContact {
   notes?: string;
   isDeleted?: boolean;
   deletedAt?: string;
+  deletedBy?: string;
   createdAt: string;
   updatedAt: string;
 }
@@ -149,6 +155,7 @@ export interface PersonalTransaction {
   operatorName?: string;
   isDeleted?: boolean;
   deletedAt?: string;
+  deletedBy?: string;
   createdAt: string;
   updatedAt: string;
 }
@@ -192,6 +199,7 @@ export interface Expense {
   operatorName?: string;
   isDeleted?: boolean;
   deletedAt?: string;
+  deletedBy?: string;
   createdAt: string;
   updatedAt: string;
 }
@@ -215,6 +223,8 @@ export interface TrashItem {
   amount?: number;
   date?: string;
   deletedAt?: string;
+  deletedBy?: string;
+  createdBy?: string;
   rawData?: any;
 }
 

@@ -1,6 +1,6 @@
 import React, { createContext, useContext, useState, useCallback, useEffect } from 'react';
 import { collection, doc, getDoc, getDocs, onSnapshot, query, updateDoc, where } from 'firebase/firestore';
-import { db, handleFirestoreError, OperationType } from '../firebase';
+import { auth, db, ensureFirebaseAuth, handleFirestoreError, OperationType } from '../firebase';
 
 export type AuthRole = 'admin' | 'tenant' | null;
 
@@ -105,6 +105,24 @@ function readStoredSession(): StoredAuthSession {
 export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
   const [session, setSession] = useState<StoredAuthSession>(() => readStoredSession());
   const [forcedLogoutNotice, setForcedLogoutNotice] = useState<string | null>(null);
+  const [firebaseAuthReady, setFirebaseAuthReady] = useState<boolean>(() => Boolean(auth.currentUser));
+
+  useEffect(() => {
+    let active = true;
+    const initAuth = () => {
+      ensureFirebaseAuth().then((user) => {
+        if (active && user) {
+          setFirebaseAuthReady(true);
+        }
+      });
+    };
+    initAuth();
+    window.addEventListener('online', initAuth);
+    return () => {
+      active = false;
+      window.removeEventListener('online', initAuth);
+    };
+  }, []);
 
   const clearForcedLogoutNotice = useCallback(() => {
     setForcedLogoutNotice(null);
@@ -123,53 +141,16 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     }
   }, []);
 
-  // Keep active tenant branding & permissions synced in real-time
-  useEffect(() => {
-    if (!session.isAuthenticated || session.role !== 'tenant' || !session.tenantData?.id) {
-      return;
-    }
-
-    const tenantDocRef = doc(db, 'tenants', session.tenantData.id);
-    const unsubscribe = onSnapshot(
-      tenantDocRef,
-      (snap) => {
-        if (!snap.exists()) return;
-        const data = snap.data();
-        const updatedTenant: TenantData = {
-          id: snap.id,
-          name: String(data.name || ''),
-          pin: String(data.pin || session.tenantData?.pin || ''),
-          logoUrl: typeof data.logoUrl === 'string' && data.logoUrl.trim() ? data.logoUrl.trim() : undefined,
-          permissions: parseTenantPermissions(data.permissions),
-          createdAt: typeof data.createdAt === 'string' ? data.createdAt : session.tenantData?.createdAt,
-          isOnline: typeof data.isOnline === 'boolean' ? data.isOnline : session.tenantData?.isOnline,
-          lastLoginAt: typeof data.lastLoginAt === 'string' ? data.lastLoginAt : session.tenantData?.lastLoginAt,
-          lastActiveAt: typeof data.lastActiveAt === 'string' ? data.lastActiveAt : session.tenantData?.lastActiveAt,
-          isBanned: Boolean(data.isBanned),
-        };
-        persistSession({
-          isAuthenticated: true,
-          role: 'tenant',
-          tenantData: updatedTenant,
-        });
-      },
-      () => {
-        // Keep cached session if offline
-      }
-    );
-
-    return () => unsubscribe();
-  }, [session.isAuthenticated, session.role, session.tenantData?.id, persistSession]);
-
   // Track tenant online/offline presence across visibility, focus/blur, and mobile pagehide
   useEffect(() => {
-    if (!session.isAuthenticated || session.role !== 'tenant' || !session.tenantData?.id) {
+    if (!firebaseAuthReady || !auth.currentUser || !session.isAuthenticated || session.role !== 'tenant' || !session.tenantData?.id) {
       return;
     }
 
     const tenantRef = doc(db, 'tenants', session.tenantData.id);
 
     const updatePresence = (isOnline: boolean) => {
+      if (!auth.currentUser) return;
       updateDoc(tenantRef, {
         isOnline,
         lastActiveAt: new Date().toISOString(),
@@ -197,13 +178,15 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       window.removeEventListener('blur', handleBlur);
       window.removeEventListener('pagehide', handlePageHide);
     };
-  }, [session.isAuthenticated, session.role, session.tenantData?.id]);
+  }, [firebaseAuthReady, session.isAuthenticated, session.role, session.tenantData?.id]);
 
   const login = useCallback(async (pin: string): Promise<{ success: boolean; error?: string }> => {
     const trimmedPin = pin.trim();
     if (!trimmedPin) {
       return { success: false, error: 'يرجى إدخال رمز الدخول السري' };
     }
+
+    await ensureFirebaseAuth();
 
     let masterPin = ADMIN_PIN;
     try {
@@ -311,9 +294,9 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     });
   }, [session.role, session.tenantData?.id, persistSession]);
 
-  // Listen for remote forceLogout or isBanned signal from admin dashboard
+  // Sync tenant branding, permissions & remote forceLogout/isBanned in one gated listener
   useEffect(() => {
-    if (!session.isAuthenticated || session.role !== 'tenant' || !session.tenantData?.id) {
+    if (!firebaseAuthReady || !auth.currentUser || !session.isAuthenticated || session.role !== 'tenant' || !session.tenantData?.id) {
       return;
     }
 
@@ -352,15 +335,34 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
               : 'تم إنهاء جلستك بواسطة مدير النظام'
           );
           logout();
+          return;
         }
+
+        const updatedTenant: TenantData = {
+          id: docSnap.id,
+          name: String(data.name || ''),
+          pin: String(data.pin || session.tenantData?.pin || ''),
+          logoUrl: typeof data.logoUrl === 'string' && data.logoUrl.trim() ? data.logoUrl.trim() : undefined,
+          permissions: parseTenantPermissions(data.permissions),
+          createdAt: typeof data.createdAt === 'string' ? data.createdAt : session.tenantData?.createdAt,
+          isOnline: typeof data.isOnline === 'boolean' ? data.isOnline : session.tenantData?.isOnline,
+          lastLoginAt: typeof data.lastLoginAt === 'string' ? data.lastLoginAt : session.tenantData?.lastLoginAt,
+          lastActiveAt: typeof data.lastActiveAt === 'string' ? data.lastActiveAt : session.tenantData?.lastActiveAt,
+          isBanned: Boolean(data.isBanned),
+        };
+        persistSession({
+          isAuthenticated: true,
+          role: 'tenant',
+          tenantData: updatedTenant,
+        });
       },
       () => {
-        // Ignore transient listener warnings
+        // Keep cached session and ignore transient listener warnings while offline
       }
     );
 
     return () => unsubscribe();
-  }, [session.isAuthenticated, session.role, session.tenantData?.id, logout]);
+  }, [firebaseAuthReady, session.isAuthenticated, session.role, session.tenantData?.id, persistSession, logout]);
 
   return (
     <AuthContext.Provider

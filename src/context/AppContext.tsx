@@ -8,7 +8,8 @@ import {
   logOut, 
   onAuthStateChanged, 
   type User,
-  testConnection
+  testConnection,
+  ensureFirebaseAuth
 } from '../firebase';
 import { 
   collection, 
@@ -468,6 +469,16 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     } catch {}
   }, []);
 
+  const getActiveOperatorName = useCallback((): string => {
+    const cleanDeviceUser = (currentUserName || '').trim();
+    const activeSession = getActiveTenantSession();
+    return (
+      (cleanDeviceUser && cleanDeviceUser !== 'مستخدم غير معروف' ? cleanDeviceUser : '') ||
+      (activeSession.isTenant && activeSession.tenantName ? activeSession.tenantName.trim() : '') ||
+      (currentUser?.displayName ? currentUser.displayName.trim() : '')
+    );
+  }, [currentUserName, currentUser]);
+
   const showToast = useCallback((msg: string, _type?: string) => {
     setToastMessage(msg);
     setTimeout(() => {
@@ -646,8 +657,13 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       setCloudConnected(false);
     }
 
-    const handleOnline = () => {
-      testConnection().then((ok) => setCloudConnected(ok));
+    const handleOnline = async () => {
+      const user = await ensureFirebaseAuth();
+      if (user) {
+        setCurrentUser(user);
+      }
+      const ok = await testConnection();
+      setCloudConnected(ok);
       showToast('تمت استعادة الاتصال.. جاري مزامنة البيانات السحابية ☁️');
     };
 
@@ -667,9 +683,13 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       } else {
         // Automatically authenticate anonymously so all devices sync without manual clicks
         try {
-          const anonUser = await signInAnonymouslyUser();
+          const anonUser = await ensureFirebaseAuth();
           setCurrentUser(anonUser);
-          testConnection().then((ok) => setCloudConnected(ok));
+          if (anonUser) {
+            testConnection().then((ok) => setCloudConnected(ok));
+          } else {
+            setCloudConnected(false);
+          }
         } catch (e) {
           console.error("Auto sign-in error:", e);
           setCloudConnected(false);
@@ -688,7 +708,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
   // 3. Attach Unified Shared Store or Isolated Tenant Firestore Subscriptions
   useEffect(() => {
-    if (authLoading) return;
+    if (authLoading || !currentUser) return;
     const unsubs: (() => void)[] = [];
     const tenantActive = isTenantSession();
 
@@ -873,7 +893,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     return () => {
       unsubs.forEach(fn => fn());
     };
-  }, [authLoading, showToast]);
+  }, [authLoading, currentUser, showToast]);
 
   // Migrate all local state to Firebase Firestore store/tenant folder
   const migrateLocalDataToCloud = async (_uid?: string) => {
@@ -941,6 +961,11 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   const refreshFromCloud = async () => {
     try {
       showToast('جاري سحب وتحديث البيانات من السحابة... ⏳');
+      const user = await ensureFirebaseAuth();
+      if (!user) {
+        showToast('أنت الآن أوفلاين.. تعذر الاتصال بالسحابة حالياً 📴');
+        return;
+      }
       const mSnap = await getDocs(getStoreCollectionRef(db, 'merchants', SHARED_STORE_ID));
       const mItems: Merchant[] = [];
       mSnap.forEach(d => {
@@ -1103,9 +1128,11 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     try {
       const merchantToDelete = merchants.find(m => m.id === id);
       setMerchants(prev => prev.filter(m => m.id !== id));
+      const deletedBy = getActiveOperatorName();
       setDoc(getStoreDocRef(db, 'merchants', id, SHARED_STORE_ID), {
         isDeleted: true,
-        deletedAt: new Date().toISOString()
+        deletedAt: new Date().toISOString(),
+        ...(deletedBy ? { deletedBy } : {})
       }, { merge: true }).catch(err => console.warn('Offline Sync:', err));
 
       logAction('delete', 'تاجر', `حذف التاجر: ${merchantToDelete ? merchantToDelete.name : id}`);
@@ -1161,9 +1188,11 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     try {
       const prodToDelete = products.find(p => p.id === id);
       setProducts(prev => prev.filter(p => p.id !== id));
+      const deletedBy = getActiveOperatorName();
       setDoc(getStoreDocRef(db, 'products', id, SHARED_STORE_ID), {
         isDeleted: true,
-        deletedAt: new Date().toISOString()
+        deletedAt: new Date().toISOString(),
+        ...(deletedBy ? { deletedBy } : {})
       }, { merge: true }).catch(err => console.warn('Offline Sync:', err));
 
       logAction('delete', 'منتج', `حذف المنتج: ${prodToDelete ? prodToDelete.name : id}`);
@@ -1318,10 +1347,13 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       const inv = invoices.find(item => item.id === id);
 
       // 1. Remove the invoice from state and Firestore (Soft Delete)
+      const deletedBy = getActiveOperatorName();
+      const deletedAt = new Date().toISOString();
       setInvoices(prev => prev.filter(item => item.id !== id));
       setDoc(getStoreDocRef(db, 'invoices', id, SHARED_STORE_ID), {
         isDeleted: true,
-        deletedAt: new Date().toISOString()
+        deletedAt,
+        ...(deletedBy ? { deletedBy } : {})
       }, { merge: true }).catch(err => console.warn('Offline Sync:', err));
 
       // 2. Remove any linked payment created alongside this invoice (Soft Delete)
@@ -1331,7 +1363,8 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         for (const lp of linkedPayments) {
           setDoc(getStoreDocRef(db, 'payments', lp.id, SHARED_STORE_ID), {
             isDeleted: true,
-            deletedAt: new Date().toISOString()
+            deletedAt,
+            ...(deletedBy ? { deletedBy } : {})
           }, { merge: true }).catch(err => console.warn('Offline Sync:', err));
         }
       }
@@ -1448,9 +1481,11 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     try {
       const payToDelete = payments.find(p => p.id === id);
       setPayments(prev => prev.filter(p => p.id !== id));
+      const deletedBy = getActiveOperatorName();
       setDoc(getStoreDocRef(db, 'payments', id, SHARED_STORE_ID), {
         isDeleted: true,
-        deletedAt: new Date().toISOString()
+        deletedAt: new Date().toISOString(),
+        ...(deletedBy ? { deletedBy } : {})
       }, { merge: true }).catch(err => console.warn('Offline Sync:', err));
 
       logAction('delete', 'دفعة', `حذف دفعة بقيمة: ${payToDelete ? payToDelete.amount : id} ${currency} للتاجر ${payToDelete ? payToDelete.merchantName : ''}`);
@@ -1526,9 +1561,11 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     try {
       const expToDelete = expenses.find(e => e.id === id);
       setExpenses(prev => prev.filter(e => e.id !== id));
+      const deletedBy = getActiveOperatorName();
       setDoc(getStoreDocRef(db, 'expenses', id, SHARED_STORE_ID), {
         isDeleted: true,
-        deletedAt: new Date().toISOString()
+        deletedAt: new Date().toISOString(),
+        ...(deletedBy ? { deletedBy } : {})
       }, { merge: true }).catch(err => console.warn('Offline Sync:', err));
 
       logAction('delete', 'مصروفات', `حذف مصروف: ${expToDelete ? expToDelete.title : id} (${expToDelete ? expToDelete.amount : ''} ${currency})`);
@@ -1618,9 +1655,11 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     try {
       const orderToDelete = orders.find(o => o.id === id);
       setOrders(prev => prev.filter(o => o.id !== id));
+      const deletedBy = getActiveOperatorName();
       setDoc(getStoreDocRef(db, 'orders', id, SHARED_STORE_ID), {
         isDeleted: true,
-        deletedAt: new Date().toISOString()
+        deletedAt: new Date().toISOString(),
+        ...(deletedBy ? { deletedBy } : {})
       }, { merge: true }).catch(err => console.warn('Offline Sync:', err));
 
       logAction('delete', 'طلب شغل', `حذف طلب الشغل: ${orderToDelete ? orderToDelete.orderNumber : id} (${orderToDelete ? orderToDelete.merchantName : ''})`);
@@ -1822,9 +1861,11 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     try {
       const contactToDelete = personalContacts.find(c => c.id === id);
       setPersonalContacts(prev => prev.filter(c => c.id !== id));
+      const deletedBy = getActiveOperatorName();
       setDoc(getStoreDocRef(db, 'personal_contacts', id, SHARED_STORE_ID), {
         isDeleted: true,
-        deletedAt: new Date().toISOString()
+        deletedAt: new Date().toISOString(),
+        ...(deletedBy ? { deletedBy } : {})
       }, { merge: true }).catch(err => console.warn('Offline Sync:', err));
 
       logAction(
@@ -1905,9 +1946,11 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     try {
       const txToDelete = personalTransactions.find(tx => tx.id === id);
       setPersonalTransactions(prev => prev.filter(tx => tx.id !== id));
+      const deletedBy = getActiveOperatorName();
       setDoc(getStoreDocRef(db, 'personal_transactions', id, SHARED_STORE_ID), {
         isDeleted: true,
-        deletedAt: new Date().toISOString()
+        deletedAt: new Date().toISOString(),
+        ...(deletedBy ? { deletedBy } : {})
       }, { merge: true }).catch(err => console.warn('Offline Sync:', err));
 
       logAction(
@@ -2447,6 +2490,12 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
                 amount,
                 date,
                 deletedAt: data.deletedAt || data.updatedAt || '',
+                deletedBy: typeof data.deletedBy === 'string' && data.deletedBy.trim() ? data.deletedBy.trim() : undefined,
+                createdBy:
+                  (typeof data.createdBy === 'string' && data.createdBy.trim()) ||
+                  (typeof data.userName === 'string' && data.userName.trim()) ||
+                  (typeof data.operatorName === 'string' && data.operatorName.trim()) ||
+                  undefined,
                 rawData: data
               });
             }
