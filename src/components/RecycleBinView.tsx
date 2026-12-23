@@ -18,11 +18,12 @@ import {
   Calendar,
   CheckCircle2,
   Clock,
-  User
+  User,
+  Loader2
 } from 'lucide-react';
 
 export const RecycleBinView: React.FC = () => {
-  const { fetchTrashItems, restoreItem, permanentDelete, currency, showToast } = useApp();
+  const { fetchTrashItems, restoreItem, permanentDelete, emptyTrash, currency, showToast } = useApp();
 
   const [items, setItems] = useState<TrashItem[]>([]);
   const [loading, setLoading] = useState(true);
@@ -41,6 +42,8 @@ export const RecycleBinView: React.FC = () => {
 
   // Action in progress (item id)
   const [actionInProgress, setActionInProgress] = useState<string | null>(null);
+  const [isEmptying, setIsEmptying] = useState(false);
+  const [isEmptyModalOpen, setIsEmptyModalOpen] = useState(false);
 
   const loadTrash = useCallback(async (isRefresh = false) => {
     if (isRefresh) setRefreshing(true);
@@ -97,6 +100,21 @@ export const RecycleBinView: React.FC = () => {
     } finally {
       setActionInProgress(null);
       setDeleteDialog({ isOpen: false, item: null });
+    }
+  };
+
+  // Confirm empty entire trash
+  const handleEmptyTrash = async () => {
+    if (items.length === 0 || isEmptying) return;
+    setIsEmptying(true);
+    try {
+      await emptyTrash(items);
+      setItems([]);
+      setIsEmptyModalOpen(false);
+    } catch (err) {
+      console.error('Empty trash failed:', err);
+    } finally {
+      setIsEmptying(false);
     }
   };
 
@@ -194,7 +212,7 @@ export const RecycleBinView: React.FC = () => {
 
           <button
             onClick={() => loadTrash(true)}
-            disabled={refreshing || loading}
+            disabled={refreshing || loading || isEmptying}
             title="تحديث القائمة"
             className="p-2 rounded-xl bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 text-slate-600 dark:text-slate-300 active:scale-95 transition-all disabled:opacity-50"
           >
@@ -202,13 +220,31 @@ export const RecycleBinView: React.FC = () => {
           </button>
         </div>
 
-        <div className="mt-2.5 pt-2.5 border-t border-slate-100 dark:border-slate-800 flex items-center justify-between text-xs">
-          <span className="text-slate-600 dark:text-slate-300 font-medium">
-            إجمالي المحذوفات المعلقة:
-          </span>
-          <span className="font-black font-mono-num px-2 py-0.5 rounded-lg bg-rose-50 dark:bg-rose-950/60 text-rose-700 dark:text-rose-300 border border-rose-200/50 dark:border-rose-900/40">
-            {items.length} عنصر
-          </span>
+        <div className="mt-2.5 pt-2.5 border-t border-slate-100 dark:border-slate-800 flex items-center justify-between gap-2 text-xs">
+          <div className="flex items-center gap-2 min-w-0">
+            <span className="text-slate-600 dark:text-slate-300 font-medium truncate">
+              إجمالي المحذوفات المعلقة:
+            </span>
+            <span className="font-black font-mono-num px-2 py-0.5 rounded-lg bg-rose-50 dark:bg-rose-950/60 text-rose-700 dark:text-rose-300 border border-rose-200/50 dark:border-rose-900/40 shrink-0">
+              {items.length} عنصر
+            </span>
+          </div>
+
+          {items.length > 0 && (
+            <button
+              type="button"
+              disabled={isEmptying || loading}
+              onClick={() => setIsEmptyModalOpen(true)}
+              className="py-1.5 px-2.5 rounded-xl bg-rose-600 hover:bg-rose-700 text-white font-bold text-xs flex items-center gap-1.5 shadow-xs active:scale-95 transition-all disabled:opacity-60 shrink-0"
+            >
+              {isEmptying ? (
+                <Loader2 className="w-3.5 h-3.5 animate-spin" />
+              ) : (
+                <Trash2 className="w-3.5 h-3.5" />
+              )}
+              <span>{isEmptying ? 'جاري الإفراغ...' : 'إفراغ السلة'}</span>
+            </button>
+          )}
         </div>
       </div>
 
@@ -405,7 +441,7 @@ export const RecycleBinView: React.FC = () => {
                     {/* Restore Button */}
                     <button
                       type="button"
-                      disabled={isWorking}
+                      disabled={isWorking || isEmptying}
                       onClick={() => handleRestore(item)}
                       title="استعادة العنصر وإعادته للعمل"
                       className="py-1 px-2.5 rounded-xl bg-emerald-50 dark:bg-emerald-950/60 text-emerald-700 dark:text-emerald-300 hover:bg-emerald-100 dark:hover:bg-emerald-900/60 font-bold text-xs flex items-center gap-1 border border-emerald-200/60 dark:border-emerald-800/50 active:scale-95 transition-all disabled:opacity-50"
@@ -417,7 +453,7 @@ export const RecycleBinView: React.FC = () => {
                     {/* Permanent Delete Button */}
                     <button
                       type="button"
-                      disabled={isWorking}
+                      disabled={isWorking || isEmptying}
                       onClick={() => triggerPermanentDelete(item)}
                       title="حذف نهائي لا يمكن التراجع عنه"
                       className="py-1 px-2.5 rounded-xl bg-rose-50 dark:bg-rose-950/60 text-rose-700 dark:text-rose-300 hover:bg-rose-100 dark:hover:bg-rose-900/60 font-bold text-xs flex items-center gap-1 border border-rose-200/60 dark:border-rose-800/50 active:scale-95 transition-all disabled:opacity-50"
@@ -463,6 +499,20 @@ export const RecycleBinView: React.FC = () => {
           onClose={() => setDeleteDialog({ isOpen: false, item: null })}
         />
       )}
+
+      {/* Confirmation Modal for Emptying Entire Trash */}
+      <ConfirmModal
+        isOpen={isEmptyModalOpen}
+        title="إفراغ سلة المحذوفات"
+        message={`هل أنت متأكد من الحذف النهائي لجميع العناصر (${items.length} عنصر) في سلة المحذوفات؟ لا يمكن التراجع عن هذا الإجراء.`}
+        confirmText={isEmptying ? 'جاري الإفراغ...' : 'نعم، إفراغ السلة'}
+        cancelText="تراجع"
+        isDestructive={true}
+        onConfirm={handleEmptyTrash}
+        onClose={() => {
+          if (!isEmptying) setIsEmptyModalOpen(false);
+        }}
+      />
 
     </div>
   );

@@ -21,7 +21,8 @@ import {
   getDoc,
   query,
   orderBy,
-  limit
+  limit,
+  writeBatch
 } from 'firebase/firestore';
 import type { 
   Merchant, 
@@ -175,6 +176,7 @@ interface AppContextType {
   fetchTrashItems: () => Promise<TrashItem[]>;
   restoreItem: (collectionName: TrashCollectionType | string, id: string) => Promise<void>;
   permanentDelete: (collectionName: TrashCollectionType | string, id: string) => Promise<void>;
+  emptyTrash: (items: { collectionName: TrashCollectionType | string; id: string }[]) => Promise<void>;
 
   // Activity Log & System Operations
   currentUserName: string;
@@ -2534,6 +2536,29 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     }
   }, [showToast]);
 
+  const emptyTrash = useCallback(async (itemsToDelete: { collectionName: TrashCollectionType | string; id: string }[]) => {
+    if (itemsToDelete.length === 0) return;
+    try {
+      const BATCH_LIMIT = 450;
+      for (let i = 0; i < itemsToDelete.length; i += BATCH_LIMIT) {
+        const chunk = itemsToDelete.slice(i, i + BATCH_LIMIT);
+        const batch = writeBatch(db);
+        for (const item of chunk) {
+          batch.delete(getStoreDocRef(db, item.collectionName, item.id, SHARED_STORE_ID));
+        }
+        await batch.commit();
+      }
+      logAction('delete', 'سلة المحذوفات', `إفراغ سلة المحذوفات نهائياً (${itemsToDelete.length} عنصر)`);
+      triggerSuccessFeedback();
+      showToast('تم إفراغ سلة المحذوفات بنجاح');
+    } catch (err) {
+      console.warn("Empty trash error:", err);
+      triggerErrorFeedback();
+      showToast('تعذر إفراغ سلة المحذوفات، يرجى التحقق من الاتصال والمحاولة مرة أخرى');
+      throw err;
+    }
+  }, [logAction, triggerSuccessFeedback, triggerErrorFeedback, showToast]);
+
   return (
     <AppContext.Provider value={{
       currentUser,
@@ -2608,6 +2633,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       fetchTrashItems,
       restoreItem,
       permanentDelete,
+      emptyTrash,
       currentUserName,
       updateCurrentUserName,
       updateDeviceName,
