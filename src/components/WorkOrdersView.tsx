@@ -399,10 +399,11 @@ export const WorkOrdersView: React.FC<WorkOrdersViewProps> = ({
     setDiscount('');
     setDeliveryNotes('');
 
-    // Pre-fill delivery inputs with the remaining quantity by default for fast 1-click delivery
+    // Initialize delivery inputs to 0 so the user explicitly chooses partial quantities
+    // or clicks "تحديد الكل للتسليم" for 1-click full delivery
     const initialInputs: Record<string, number> = {};
     order.items.forEach(it => {
-      initialInputs[it.id] = it.quantityRemaining;
+      initialInputs[it.id] = 0;
     });
     setDeliveryInputs(initialInputs);
   };
@@ -413,13 +414,58 @@ export const WorkOrdersView: React.FC<WorkOrdersViewProps> = ({
     setDeliveryError(null);
   };
 
+  const adjustDeliveryQty = (itemId: string, delta: number, maxAllowed: number) => {
+    setDeliveryInputs(prev => {
+      const current = Number(prev[itemId]) || 0;
+      const next = Math.min(Math.max(0, current + delta), maxAllowed);
+      return { ...prev, [itemId]: next };
+    });
+  };
+
+  const handleSelectAllRemaining = () => {
+    if (!deliveryModalOrder) return;
+    const next: Record<string, number> = {};
+    deliveryModalOrder.items.forEach(it => {
+      next[it.id] = Math.max(0, it.quantityRemaining);
+    });
+    setDeliveryInputs(next);
+    setDeliveryError(null);
+  };
+
+  const handleClearAllDelivery = () => {
+    if (!deliveryModalOrder) return;
+    const next: Record<string, number> = {};
+    deliveryModalOrder.items.forEach(it => {
+      next[it.id] = 0;
+    });
+    setDeliveryInputs(next);
+  };
+
   // Compute subtotal, safe discount, and net final total for what is currently set to be delivered
   const subTotal = useMemo(() => {
     if (!deliveryModalOrder) return 0;
     return deliveryModalOrder.items.reduce((sum, it) => {
-      const deliveringQty = Math.max(0, Number(deliveryInputs[it.id]) || 0);
+      const maxAllowed = Math.max(0, it.quantityRemaining);
+      const deliveringQty = Math.min(Math.max(0, Number(deliveryInputs[it.id]) || 0), maxAllowed);
       return sum + (deliveringQty * it.unitPrice);
     }, 0);
+  }, [deliveryModalOrder, deliveryInputs]);
+
+  const totalDeliveringQty = useMemo(() => {
+    if (!deliveryModalOrder) return 0;
+    return deliveryModalOrder.items.reduce((sum, it) => {
+      const maxAllowed = Math.max(0, it.quantityRemaining);
+      return sum + Math.min(Math.max(0, Number(deliveryInputs[it.id]) || 0), maxAllowed);
+    }, 0);
+  }, [deliveryModalOrder, deliveryInputs]);
+
+  const remainingItemsCountAfterBatch = useMemo(() => {
+    if (!deliveryModalOrder) return 0;
+    return deliveryModalOrder.items.filter(it => {
+      const maxAllowed = Math.max(0, it.quantityRemaining);
+      const deliveringQty = Math.min(Math.max(0, Number(deliveryInputs[it.id]) || 0), maxAllowed);
+      return maxAllowed - deliveringQty > 0;
+    }).length;
   }, [deliveryModalOrder, deliveryInputs]);
 
   const discountAmount = Math.max(0, Math.min(subTotal, Number(discount) || 0));
@@ -431,10 +477,14 @@ export const WorkOrdersView: React.FC<WorkOrdersViewProps> = ({
     setDeliveryError(null);
 
     const deliveryPayload = deliveryModalOrder.items
-      .map(it => ({
-        itemId: it.id,
-        quantityToDeliver: Number(deliveryInputs[it.id]) || 0,
-      }))
+      .map(it => {
+        const maxAllowed = Math.max(0, it.quantityRemaining);
+        const clampedQty = Math.min(Math.max(0, Number(deliveryInputs[it.id]) || 0), maxAllowed);
+        return {
+          itemId: it.id,
+          quantityToDeliver: clampedQty,
+        };
+      })
       .filter(d => d.quantityToDeliver > 0);
 
     if (deliveryPayload.length === 0) {
@@ -461,11 +511,9 @@ export const WorkOrdersView: React.FC<WorkOrdersViewProps> = ({
           ? 'تم تسليم كامل الطلب وإصدار الفاتورة وتحديث الحسابات بنجاح!'
           : 'تم تسليم الجزء المحدد وإصدار فاتورة به، وبقي الباقي قيد التحضير!'
       );
-      handleCloseDelivery();
     } catch (err: any) {
       console.warn("Delivery offline catch:", err);
       showToast('تم حفظ العملية محلياً (أوفلاين) وستتم المزامنة عند عودة الإنترنت');
-      handleCloseDelivery();
     } finally {
       handleCloseDelivery();
       if (invoiceToPrint && onPrintInvoice) {
@@ -1241,7 +1289,7 @@ export const WorkOrdersView: React.FC<WorkOrdersViewProps> = ({
                   <span>تسليم طلب الشغل: {deliveryModalOrder.merchantName}</span>
                 </h3>
                 <p className="text-[11px] text-slate-500 dark:text-slate-400">
-                  حدد ما تم تسليمه فعلياً، واشترط هل هو دين على الحساب أم مدفوع كاش فوري.
+                  حدد الكميات المسلّمة فعلياً الآن (كامل الطلب أو جزء منه)، واختر طريقة الدفع لهذه الدفعة.
                 </p>
               </div>
               <button onClick={handleCloseDelivery} className="p-1 text-slate-400 hover:text-slate-600 dark:hover:text-slate-200">
@@ -1258,68 +1306,128 @@ export const WorkOrdersView: React.FC<WorkOrdersViewProps> = ({
 
             <div className="flex-1 overflow-y-auto overscroll-contain space-y-3 text-xs pr-1">
               
-              {/* Items Delivery List (User specifies what was delivered now) */}
-              <div className="space-y-2">
-                <div className="font-bold text-slate-800 dark:text-slate-200">
-                  الكمية المسلمة للتاجر في هذه الدفعة:
-                </div>
+              {/* Items Delivery List (Only remaining items with quantityRemaining > 0) */}
+              {(() => {
+                const remainingItems = deliveryModalOrder.items.filter(it => it.quantityRemaining > 0);
+                const finishedCount = deliveryModalOrder.items.length - remainingItems.length;
 
-                {deliveryModalOrder.items.map((it) => {
-                  const maxAllowed = it.quantityRemaining;
-                  const currentVal = deliveryInputs[it.id] ?? maxAllowed;
-
-                  return (
-                    <div key={it.id} className="p-2.5 bg-slate-50 dark:bg-slate-800/60 rounded-xl border border-slate-200/80 dark:border-slate-700 space-y-1.5">
-                      <div className="flex items-center justify-between">
-                        <span className="font-bold text-slate-900 dark:text-white">{it.productName}</span>
-                        <span className="font-mono-num font-semibold text-slate-500 dark:text-slate-400">
-                          {formatCurrency(it.unitPrice, currency)} / للوحدة
-                        </span>
+                return (
+                  <div className="space-y-2">
+                    <div className="flex items-center justify-between gap-2 flex-wrap">
+                      <div className="font-bold text-slate-800 dark:text-slate-200">
+                        الأصناف المتبقية للتسليم ({remainingItems.length}):
                       </div>
-
-                      <div className="flex items-center justify-between gap-2 text-[11px] text-slate-500 dark:text-slate-400">
-                        <span>المتبقي للتسليم: <b className="text-slate-800 dark:text-slate-200 font-mono-num">{maxAllowed}</b></span>
-                        <span>تم تسليمه سابقاً: <b className="text-teal-700 dark:text-teal-400 font-mono-num">{it.quantityDelivered}</b></span>
-                      </div>
-
-                      {/* Quantity Input for this delivery batch */}
-                      <div className="flex items-center justify-between gap-2 pt-1 border-t border-slate-200/60 dark:border-slate-700">
-                        <span className="font-bold text-indigo-900 dark:text-indigo-300">المسلّم الآن:</span>
-
-                        <div className="flex items-center gap-1.5">
-                          <input
-                            type="number"
-                            step="any"
-                            min="0"
-                            max={maxAllowed}
-                            value={currentVal}
-                            onChange={(e) => {
-                              const v = parseFloat(e.target.value) || 0;
-                              setDeliveryInputs(prev => ({
-                                ...prev,
-                                [it.id]: Math.min(Math.max(0, v), maxAllowed),
-                              }));
-                            }}
-                            className="w-16 px-2 py-1 rounded-lg border border-indigo-300 dark:border-indigo-600 bg-white dark:bg-slate-800 font-mono-num text-center font-bold text-indigo-700 dark:text-indigo-300 focus:outline-none"
-                          />
-
+                      <div className="flex items-center gap-1.5">
+                        {totalDeliveringQty > 0 && (
                           <button
                             type="button"
-                            onClick={() => setDeliveryInputs(prev => ({ ...prev, [it.id]: maxAllowed }))}
-                            className="px-2 py-1 bg-indigo-50 dark:bg-indigo-950/60 hover:bg-indigo-100 dark:hover:bg-indigo-900/60 text-indigo-700 dark:text-indigo-300 font-bold rounded-lg text-[10px]"
+                            onClick={handleClearAllDelivery}
+                            className="px-2 py-1 rounded-lg bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 text-slate-600 dark:text-slate-300 font-bold text-[10px] transition-all active:scale-95"
                           >
-                            تسليم الكل
+                            تصفير الكل
                           </button>
-                        </div>
-
-                        <div className="font-mono-num font-bold text-slate-900 dark:text-white">
-                          {formatCurrency(currentVal * it.unitPrice, currency)}
-                        </div>
+                        )}
+                        <button
+                          type="button"
+                          onClick={handleSelectAllRemaining}
+                          className="px-2.5 py-1 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white font-bold text-[10px] shadow-2xs transition-all active:scale-95"
+                        >
+                          تحديد الكل للتسليم
+                        </button>
                       </div>
                     </div>
-                  );
-                })}
-              </div>
+
+                    {finishedCount > 0 && (
+                      <div className="text-[10px] text-emerald-700 dark:text-emerald-400 bg-emerald-50/70 dark:bg-emerald-950/30 border border-emerald-200/70 dark:border-emerald-800/50 rounded-lg px-2 py-1 font-medium">
+                        تم إخفاء {finishedCount} أصناف تم تسليمها بالكامل مسبقاً.
+                      </div>
+                    )}
+
+                    {remainingItems.map((it) => {
+                      const maxAllowed = it.quantityRemaining;
+                      const currentVal = Math.min(Math.max(0, Number(deliveryInputs[it.id]) || 0), maxAllowed);
+
+                      return (
+                        <div
+                          key={it.id}
+                          className={`p-2.5 rounded-xl border space-y-2 transition-colors ${
+                            currentVal > 0
+                              ? 'bg-emerald-50/40 dark:bg-emerald-950/20 border-emerald-300 dark:border-emerald-700/70'
+                              : 'bg-slate-50 dark:bg-slate-800/60 border-slate-200/80 dark:border-slate-700'
+                          }`}
+                        >
+                          <div className="flex items-start justify-between gap-2">
+                            <span className="font-bold text-slate-900 dark:text-white text-wrap break-words">{it.productName}</span>
+                            <span className="font-mono-num font-semibold text-slate-500 dark:text-slate-400 shrink-0 text-[11px]">
+                              {formatCurrency(it.unitPrice, currency)} / للوحدة
+                            </span>
+                          </div>
+
+                          <div className="flex items-center flex-wrap gap-x-3 gap-y-1 text-[11px] text-slate-500 dark:text-slate-400 font-mono-num">
+                            <span>المطلوب: <b className="text-slate-800 dark:text-slate-200">{it.quantityOrdered}</b></span>
+                            <span>المسلّم سابقاً: <b className="text-teal-700 dark:text-teal-400">{it.quantityDelivered}</b></span>
+                            <span>المتبقي: <b className="text-rose-600 dark:text-rose-400">{maxAllowed}</b></span>
+                          </div>
+
+                          {/* Quantity Input with - / + for this delivery batch */}
+                          <div className="flex items-center justify-between gap-2 pt-1.5 border-t border-slate-200/60 dark:border-slate-700 flex-wrap">
+                            <div className="flex items-center gap-1.5">
+                              <span className="font-bold text-indigo-900 dark:text-indigo-300 text-[11px]">تسليم الآن:</span>
+                              <div className="flex items-center gap-1 bg-white dark:bg-slate-800 p-0.5 rounded-xl border border-indigo-200 dark:border-indigo-700">
+                                <button
+                                  type="button"
+                                  disabled={currentVal <= 0}
+                                  onClick={() => adjustDeliveryQty(it.id, -1, maxAllowed)}
+                                  className="w-6 h-6 rounded-lg bg-slate-100 dark:bg-slate-700 flex items-center justify-center text-slate-700 dark:text-slate-200 disabled:opacity-30 active:scale-95 transition-all"
+                                >
+                                  <Minus className="w-3 h-3" />
+                                </button>
+                                <input
+                                  type="number"
+                                  step="any"
+                                  min="0"
+                                  max={maxAllowed}
+                                  value={currentVal === 0 ? '' : currentVal}
+                                  placeholder="0"
+                                  onChange={(e) => {
+                                    const raw = parseFloat(e.target.value);
+                                    const v = Number.isNaN(raw) ? 0 : raw;
+                                    setDeliveryInputs(prev => ({
+                                      ...prev,
+                                      [it.id]: Math.min(Math.max(0, v), maxAllowed),
+                                    }));
+                                  }}
+                                  className="w-12 text-center font-mono-num font-bold text-xs bg-transparent text-indigo-700 dark:text-indigo-300 focus:outline-none"
+                                />
+                                <button
+                                  type="button"
+                                  disabled={currentVal >= maxAllowed}
+                                  onClick={() => adjustDeliveryQty(it.id, 1, maxAllowed)}
+                                  className="w-6 h-6 rounded-lg bg-slate-100 dark:bg-slate-700 flex items-center justify-center text-slate-700 dark:text-slate-200 disabled:opacity-30 active:scale-95 transition-all"
+                                >
+                                  <Plus className="w-3 h-3" />
+                                </button>
+                              </div>
+
+                              <button
+                                type="button"
+                                onClick={() => setDeliveryInputs(prev => ({ ...prev, [it.id]: maxAllowed }))}
+                                className="px-2 py-1 bg-indigo-50 dark:bg-indigo-950/60 hover:bg-indigo-100 dark:hover:bg-indigo-900/60 text-indigo-700 dark:text-indigo-300 font-bold rounded-lg text-[10px] border border-indigo-200/70 dark:border-indigo-800/60 transition-all active:scale-95"
+                              >
+                                تسليم كل المتبقي
+                              </button>
+                            </div>
+
+                            <div className="font-mono-num font-bold text-slate-900 dark:text-white text-xs">
+                              {formatCurrency(currentVal * it.unitPrice, currency)}
+                            </div>
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+                );
+              })()}
 
               {/* Optional Discount Input for this Delivery Batch */}
               <div className="p-2.5 bg-slate-50 dark:bg-slate-800/60 border border-slate-200 dark:border-slate-700 rounded-xl space-y-1.5">
@@ -1348,7 +1456,7 @@ export const WorkOrdersView: React.FC<WorkOrdersViewProps> = ({
                 {discountAmount > 0 ? (
                   <>
                     <div className="flex items-center justify-between text-[11px] text-slate-600 dark:text-slate-300">
-                      <span className="font-sans">المجموع قبل الخصم:</span>
+                      <span className="font-sans">إجمالي الدفعة قبل الخصم:</span>
                       <span className="font-bold">{formatCurrency(subTotal, currency)}</span>
                     </div>
                     <div className="flex items-center justify-between text-[11px] text-orange-600 dark:text-orange-400 font-bold">
@@ -1356,7 +1464,7 @@ export const WorkOrdersView: React.FC<WorkOrdersViewProps> = ({
                       <span>-{formatCurrency(discountAmount, currency)}</span>
                     </div>
                     <div className="pt-1.5 border-t border-indigo-200/80 dark:border-indigo-800/80 flex items-center justify-between">
-                      <span className="font-sans text-indigo-900 dark:text-indigo-200 font-bold text-xs">الصافي المطلوب:</span>
+                      <span className="font-sans text-indigo-900 dark:text-indigo-200 font-bold text-xs">إجمالي قيمة الدفعة المسلّمة الآن:</span>
                       <span className="text-base font-black text-indigo-700 dark:text-indigo-300">
                         {formatCurrency(finalTotal, currency)}
                       </span>
@@ -1364,10 +1472,22 @@ export const WorkOrdersView: React.FC<WorkOrdersViewProps> = ({
                   </>
                 ) : (
                   <div className="flex items-center justify-between">
-                    <span className="font-sans text-indigo-900 dark:text-indigo-200 font-bold text-xs">إجمالي قيمة التسليم الحالي:</span>
+                    <span className="font-sans text-indigo-900 dark:text-indigo-200 font-bold text-xs">إجمالي قيمة الدفعة المسلّمة الآن:</span>
                     <span className="text-base font-black text-indigo-700 dark:text-indigo-300">
                       {formatCurrency(finalTotal, currency)}
                     </span>
+                  </div>
+                )}
+
+                {totalDeliveringQty > 0 && (
+                  <div className={`pt-1.5 border-t border-indigo-200/60 dark:border-indigo-800/60 text-[11px] font-sans font-bold ${
+                    remainingItemsCountAfterBatch === 0
+                      ? 'text-emerald-700 dark:text-emerald-400'
+                      : 'text-amber-700 dark:text-amber-400'
+                  }`}>
+                    {remainingItemsCountAfterBatch === 0
+                      ? '• بعد التأكيد: سيتم تسليم كامل الطلب ونقله إلى تبويب "تم تسليمها".'
+                      : `• بعد التأكيد: سيتبقى ${remainingItemsCountAfterBatch} أصناف في تبويب "قيد التحضير" (تسليم جزئي).`}
                   </div>
                 )}
               </div>
@@ -1375,44 +1495,44 @@ export const WorkOrdersView: React.FC<WorkOrdersViewProps> = ({
               {/* Payment Type Selection (Crucial user requirement: دين أم مدفوع) */}
               <div className="p-3 bg-slate-50 dark:bg-slate-800/60 border border-slate-200 dark:border-slate-700 rounded-xl space-y-2">
                 <label className="font-bold text-slate-800 dark:text-slate-200 block text-xs">
-                  حالة حساب ما تم تسليمه (دين أم مدفوع؟) *
+                  طريقة الدفع لهذه الدفعة المسلّمة *
                 </label>
 
                 <div className="grid grid-cols-3 gap-1 text-xs">
                   <button
                     type="button"
                     onClick={() => setDeliveryPaymentType('debt')}
-                    className={`p-2 rounded-xl border text-center font-bold transition-all ${
+                    className={`p-2 rounded-xl border text-center font-bold transition-all text-[11px] ${
                       deliveryPaymentType === 'debt'
                         ? 'bg-rose-600 text-white border-rose-600 shadow-2xs'
                         : 'bg-white dark:bg-slate-800 text-slate-700 dark:text-slate-300 border-slate-200 dark:border-slate-700'
                     }`}
                   >
-                    دين على الحساب
+                    دين آجل على التاجر
                   </button>
 
                   <button
                     type="button"
                     onClick={() => setDeliveryPaymentType('paid_full')}
-                    className={`p-2 rounded-xl border text-center font-bold transition-all ${
+                    className={`p-2 rounded-xl border text-center font-bold transition-all text-[11px] ${
                       deliveryPaymentType === 'paid_full'
                         ? 'bg-emerald-600 text-white border-emerald-600 shadow-2xs'
                         : 'bg-white dark:bg-slate-800 text-slate-700 dark:text-slate-300 border-slate-200 dark:border-slate-700'
                     }`}
                   >
-                    مدفوع كاش فوري
+                    مسدد كاش بالكامل
                   </button>
 
                   <button
                     type="button"
                     onClick={() => setDeliveryPaymentType('paid_partial')}
-                    className={`p-2 rounded-xl border text-center font-bold transition-all ${
+                    className={`p-2 rounded-xl border text-center font-bold transition-all text-[11px] ${
                       deliveryPaymentType === 'paid_partial'
                         ? 'bg-teal-600 text-white border-teal-600 shadow-2xs'
                         : 'bg-white dark:bg-slate-800 text-slate-700 dark:text-slate-300 border-slate-200 dark:border-slate-700'
                     }`}
                   >
-                    جزء كاش والباقي دين
+                    جزء كاش وباقي دين
                   </button>
                 </div>
 
@@ -1496,7 +1616,13 @@ export const WorkOrdersView: React.FC<WorkOrdersViewProps> = ({
             </div>
 
             {/* Delivery Bottom Actions - Lifted above mobile navigation bar */}
-            <div className="pt-3 pb-8 sm:pb-3 border-t border-slate-100 dark:border-slate-800 shrink-0">
+            <div className="pt-2.5 pb-8 sm:pb-3 border-t border-slate-100 dark:border-slate-800 shrink-0 space-y-2">
+              <div className="flex items-center justify-between text-xs px-1">
+                <span className="font-bold text-slate-500 dark:text-slate-400">إجمالي الدفعة الحالية:</span>
+                <span className="font-mono-num font-black text-indigo-700 dark:text-indigo-300 text-sm">
+                  {formatCurrency(finalTotal, currency)}
+                </span>
+              </div>
               <div className="grid grid-cols-2 gap-2 mb-2 sm:mb-0">
                 <button
                   type="button"
@@ -1508,9 +1634,15 @@ export const WorkOrdersView: React.FC<WorkOrdersViewProps> = ({
                 <button
                   type="button"
                   onClick={handleConfirmDelivery}
-                  className="py-3 sm:py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-xs shadow-md active:scale-95 transition-all"
+                  className={`py-3 sm:py-2.5 rounded-xl text-white font-bold text-xs shadow-md active:scale-95 transition-all ${
+                    totalDeliveringQty > 0
+                      ? 'bg-emerald-600 hover:bg-emerald-700'
+                      : 'bg-emerald-600/50 hover:bg-emerald-600/60'
+                  }`}
                 >
-                  تأكيد التسليم وتحديث الحساب
+                  {totalDeliveringQty > 0 && remainingItemsCountAfterBatch > 0
+                    ? 'تأكيد التسليم الجزئي وإصدار فاتورة'
+                    : 'تأكيد التسليم وتحديث الحساب'}
                 </button>
               </div>
             </div>
