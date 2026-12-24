@@ -390,6 +390,15 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
 
     const orderOps = orders
       .filter(ord => {
+        // Hide pending/preparing/undelivered orders from the Home page; allow only delivered/completed orders
+        const normalizedStatus = String(ord.status || '').trim().toLowerCase();
+        const isDeliveredOrder =
+          normalizedStatus === 'delivered' ||
+          normalizedStatus === 'completed' ||
+          normalizedStatus === 'تم التسليم' ||
+          normalizedStatus === 'مسلم';
+        if (!isDeliveredOrder) return false;
+
         // If an invoice already exists for this order, the invoice is the authoritative operation
         const hasLinkedInvoice = invoices.some(inv => inv.orderId === ord.id || (inv.notes && inv.notes.includes(ord.orderNumber)));
         return !hasLinkedInvoice;

@@ -2,6 +2,7 @@ import { initializeApp } from 'firebase/app';
 import { 
   getFirestore, 
   initializeFirestore,
+  memoryLocalCache,
   persistentLocalCache,
   persistentMultipleTabManager,
   doc, 
@@ -32,12 +33,29 @@ try {
         tabManager: persistentMultipleTabManager()
       }),
       experimentalAutoDetectLongPolling: true,
+      experimentalLongPollingOptions: {
+        timeoutSeconds: 20,
+      },
     },
     firebaseConfig.firestoreDatabaseId
   );
 } catch (error) {
-  console.warn("Failed to initialize Firestore with persistent cache, falling back to default:", error);
-  dbInstance = getFirestore(app, firebaseConfig.firestoreDatabaseId);
+  console.warn("Failed to initialize Firestore with persistent cache, falling back to memory cache:", error);
+  try {
+    dbInstance = initializeFirestore(
+      app,
+      {
+        localCache: memoryLocalCache(),
+        experimentalAutoDetectLongPolling: true,
+        experimentalLongPollingOptions: {
+          timeoutSeconds: 20,
+        },
+      },
+      firebaseConfig.firestoreDatabaseId
+    );
+  } catch {
+    dbInstance = getFirestore(app, firebaseConfig.firestoreDatabaseId);
+  }
 }
 
 export const db = dbInstance;
@@ -130,29 +148,41 @@ export function handleFirestoreError(error: unknown, operationType: OperationTyp
   throw new Error(JSON.stringify(errInfo));
 }
 
+let activeConnectionCheck: Promise<boolean> | null = null;
+
 export async function testConnection(): Promise<boolean> {
   if (typeof navigator !== 'undefined' && !navigator.onLine) {
     return false;
   }
-  try {
-    const user = await ensureFirebaseAuth();
-    if (!user) {
-      return false;
-    }
-    await getDocFromServer(doc(db, 'test', 'connection'));
-    return true;
-  } catch (error) {
-    const err = error as { code?: string; message?: string };
-    if (
-      err?.code === 'unavailable' ||
-      (err?.message && (err.message.includes('the client is offline') || err.message.includes('unavailable')))
-    ) {
-      console.warn("Firestore client is offline or unavailable, check connection.");
-      return false;
-    }
-    // Return true even if document doesn't exist; connecting to server succeeded
-    return true;
+  if (activeConnectionCheck) {
+    return activeConnectionCheck;
   }
+
+  activeConnectionCheck = (async () => {
+    try {
+      const user = await ensureFirebaseAuth();
+      if (!user) {
+        return false;
+      }
+      await getDocFromServer(doc(db, 'test', 'connection'));
+      return true;
+    } catch (error) {
+      const err = error as { code?: string; message?: string };
+      if (
+        err?.code === 'unavailable' ||
+        (err?.message && (err.message.includes('the client is offline') || err.message.includes('unavailable')))
+      ) {
+        console.warn("Firestore client is offline or unavailable, operating in offline mode until reconnected.");
+        return false;
+      }
+      // Return true even if document doesn't exist; connecting to server succeeded
+      return true;
+    }
+  })().finally(() => {
+    activeConnectionCheck = null;
+  });
+
+  return activeConnectionCheck;
 }
 
 export async function signInWithGoogle(): Promise<User> {

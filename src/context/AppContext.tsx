@@ -686,12 +686,12 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         // Automatically authenticate anonymously so all devices sync without manual clicks
         try {
           const anonUser = await ensureFirebaseAuth();
-          setCurrentUser(anonUser);
-          if (anonUser) {
-            testConnection().then((ok) => setCloudConnected(ok));
-          } else {
+          if (!anonUser) {
+            setCurrentUser(null);
             setCloudConnected(false);
           }
+          // When anonUser succeeds, onAuthStateChanged fires with the signed-in user
+          // and runs testConnection() once without duplicating the server probe.
         } catch (e) {
           console.error("Auto sign-in error:", e);
           setCloudConnected(false);
@@ -723,6 +723,9 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       const colRef = getStoreCollectionRef(db, subcoll, SHARED_STORE_ID);
       const scopedStorageKey = getScopedStorageKey(storageKey);
       const unsub = onSnapshot(colRef, (snapshot) => {
+        if (!snapshot.metadata.fromCache) {
+          setCloudConnected(true);
+        }
         let items: T[] = [];
         snapshot.forEach((docSnap) => {
           const data = docSnap.data();
@@ -738,6 +741,9 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
           localStorage.setItem(scopedStorageKey, JSON.stringify(items));
         } catch {}
       }, (err) => {
+        if (err?.code === 'unavailable') {
+          setCloudConnected(false);
+        }
         console.warn(`Shared store listener warning on ${subcoll}:`, err);
       });
       unsubs.push(unsub);
@@ -874,8 +880,12 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     // Seamless one-time migration from legacy 'ahmed_and_hamdy' to 'smartscanner_main_store' (Admin only)
     const checkAndMigrateLegacyStore = async () => {
       if (tenantActive) return;
+      const migrationFlagKey = 'ah_legacy_store_migrated_v1';
       try {
-        const testSnap = await getDocs(collection(db, 'stores', SMARTSCANNER_STORE_ID, 'invoices'));
+        if (localStorage.getItem(migrationFlagKey) === 'true') return;
+        const testSnap = await getDocs(
+          query(collection(db, 'stores', SMARTSCANNER_STORE_ID, 'invoices'), limit(1))
+        );
         if (testSnap.empty) {
           const collectionsToMigrate = ['merchants', 'products', 'invoices', 'payments', 'expenses', 'orders', 'personal_contacts', 'personal_transactions'];
           for (const collName of collectionsToMigrate) {
@@ -885,6 +895,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
             }
           }
         }
+        localStorage.setItem(migrationFlagKey, 'true');
       } catch (err) {
         console.warn("Legacy store migration check notice:", err);
       }

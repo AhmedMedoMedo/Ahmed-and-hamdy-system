@@ -26,7 +26,8 @@ import {
   Minus, 
   PackageCheck,
   Check,
-  Receipt
+  Receipt,
+  Printer
 } from 'lucide-react';
 import { SearchableSelect } from './SearchableSelect';
 
@@ -39,6 +40,7 @@ interface WorkOrdersViewProps {
 
 export const WorkOrdersView: React.FC<WorkOrdersViewProps> = ({
   onPrintInvoice,
+  onPrintOrder,
   onSelectMerchant,
 }) => {
   const { 
@@ -97,6 +99,16 @@ export const WorkOrdersView: React.FC<WorkOrdersViewProps> = ({
 
   // Delete modal state
   const [orderToDelete, setOrderToDelete] = useState<WorkOrder | null>(null);
+
+  // Live order total inside Create/Edit modal
+  const liveOrderTotal = useMemo(
+    () =>
+      items.reduce(
+        (sum, item) => sum + (Number(item.quantityOrdered) || 0) * (Number(item.unitPrice) || 0),
+        0
+      ),
+    [items]
+  );
 
   // Open Create/Edit Order
   const handleOpenForm = (existing?: WorkOrder) => {
@@ -748,6 +760,17 @@ export const WorkOrdersView: React.FC<WorkOrdersViewProps> = ({
                   </div>
                 )}
 
+                {onPrintOrder && (
+                  <button
+                    type="button"
+                    onClick={() => onPrintOrder(order)}
+                    title={isDelivered ? 'طباعة أو مشاركة الطلب' : 'طباعة الطلب للمراجعة قبل التسليم'}
+                    className="p-2 rounded-xl bg-cyan-50/80 dark:bg-cyan-950/50 hover:bg-cyan-100 dark:hover:bg-cyan-900/60 text-cyan-700 dark:text-cyan-300 border border-cyan-200/70 dark:border-cyan-800/50 transition-all active:scale-95"
+                  >
+                    <Printer className="w-4 h-4" />
+                  </button>
+                )}
+
                 <button
                   onClick={() => handleOpenForm(order)}
                   title="تعديل تفاصيل الطلب"
@@ -1126,7 +1149,7 @@ export const WorkOrdersView: React.FC<WorkOrdersViewProps> = ({
 
                   {creationAction === 'deliver_debt' && (
                     <p className="text-[11px] text-rose-700 dark:text-rose-400 font-medium">
-                      • سيتم حفظ الطلب وإصدار فاتورة بيع فوراً وإضافة كامل المبلغ إلى ديون التاجر ({formatCurrency(items.reduce((s, it) => s + (it.quantityOrdered * it.unitPrice), 0), currency)}).
+                      • سيتم حفظ الطلب وإصدار فاتورة بيع فوراً وإضافة كامل المبلغ إلى ديون التاجر ({formatCurrency(liveOrderTotal, currency)}).
                     </p>
                   )}
 
@@ -1170,7 +1193,20 @@ export const WorkOrdersView: React.FC<WorkOrdersViewProps> = ({
             </form>
 
             {/* Bottom Actions - Lifted above mobile navigation bar */}
-            <div className="pt-3 pb-8 sm:pb-3 border-t border-slate-100 dark:border-slate-800 shrink-0">
+            <div className="pt-2.5 pb-8 sm:pb-3 border-t border-slate-100 dark:border-slate-800 shrink-0 space-y-2.5">
+              {/* Live Order Summary Bar */}
+              <div className="flex items-center justify-between gap-2 px-3.5 py-2.5 rounded-xl bg-slate-900/95 dark:bg-slate-800/90 border border-indigo-400/40 dark:border-indigo-500/40 text-white shadow-xs">
+                <div className="text-xs font-bold text-slate-300">
+                  عدد الأصناف: <span className="font-mono-num text-white font-black">{items.length}</span>
+                </div>
+                <div className="flex items-center gap-1.5 text-xs sm:text-sm font-bold text-indigo-200">
+                  <span>إجمالي الطلب:</span>
+                  <span className="font-mono-num text-sm sm:text-base font-black text-white">
+                    {formatCurrency(liveOrderTotal, currency)}
+                  </span>
+                </div>
+              </div>
+
               <div className="grid grid-cols-2 gap-2 mb-2 sm:mb-0">
                 <button
                   type="button"

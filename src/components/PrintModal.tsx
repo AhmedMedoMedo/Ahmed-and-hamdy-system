@@ -84,63 +84,13 @@ export const PrintModal: React.FC<PrintModalProps> = ({
     return storeName || 'Ahmed And Hamdy';
   }, [resolvedTenant, storeName]);
 
-  // Resolve effective full sales invoice to print
-  // If an invoice is passed directly, use it.
-  // If a work order is passed, find its linked sales invoice, or synthesize a full sales invoice from it so the user ALWAYS gets the full commercial layout (Image 1) and never the simplified prep voucher (Image 2).
+  const isOrderView = Boolean(order && !invoice && !payment && !expense && !merchantStatement);
+
+  // Resolve effective full sales invoice to print (only when an invoice is explicitly passed)
   const effectiveInvoice = useMemo<Invoice | null>(() => {
     if (invoice) return invoice;
-    if (order) {
-      const linked = invoices?.find(i => i.orderId === order.id || (i.notes && i.notes.includes(order.orderNumber)));
-      if (linked) return linked;
-
-      const itemsToUse = order.items.map(it => {
-        const qty = it.quantityDelivered > 0 ? it.quantityDelivered : it.quantityOrdered;
-        return {
-          id: it.id,
-          productId: it.productId,
-          productName: it.productName,
-          quantity: qty,
-          unitPrice: it.unitPrice,
-          total: qty * it.unitPrice,
-        };
-      });
-      const totalVal = itemsToUse.reduce((sum, it) => sum + it.total, 0) || order.totalEstimatedAmount;
-      const orderAny = order as WorkOrder & {
-        createdBy?: string;
-        userName?: string;
-        operatorName?: string;
-      };
-      const inheritedCreator = (
-        orderAny.createdBy ||
-        orderAny.userName ||
-        orderAny.operatorName ||
-        ''
-      ).trim();
-
-      return {
-        id: `synth_${order.id}`,
-        invoiceNumber: order.orderNumber.startsWith('طلب') ? order.orderNumber.replace('طلب', 'فاتورة') : order.orderNumber,
-        merchantId: order.merchantId,
-        merchantName: order.merchantName,
-        date: order.date,
-        monthKey: order.monthKey,
-        items: itemsToUse,
-        subtotal: totalVal,
-        discountType: 'amount',
-        discountValue: 0,
-        discount: 0,
-        total: totalVal,
-        paidAmount: 0,
-        remainingAmount: totalVal,
-        notes: order.notes ? `طلب شغل #${order.orderNumber}: ${order.notes}` : `تسليم من طلب الشغل #${order.orderNumber}`,
-        orderId: order.id,
-        ...(inheritedCreator ? { createdBy: inheritedCreator } : {}),
-        createdAt: order.createdAt,
-        updatedAt: order.updatedAt,
-      };
-    }
     return null;
-  }, [invoice, order, invoices]);
+  }, [invoice]);
 
   // Universal operator name helpers across old & new documents
   const cleanValidOperatorName = (val: unknown): string => {
@@ -283,6 +233,22 @@ export const PrintModal: React.FC<PrintModalProps> = ({
 
     return singleRegisteredOperator;
   }, [effectiveInvoice, payments, orders, systemLogs, singleRegisteredOperator]);
+
+  const orderOperatorName = useMemo(() => {
+    if (!order) return '';
+    const directName = extractOperatorFromRecord(order);
+    if (directName) return directName;
+    const ordNum = (order.orderNumber || '').trim();
+    if (ordNum) {
+      for (const log of systemLogs) {
+        if ((log.details || '').includes(ordNum)) {
+          const logCreator = extractOperatorFromRecord(log);
+          if (logCreator) return logCreator;
+        }
+      }
+    }
+    return singleRegisteredOperator;
+  }, [order, systemLogs, singleRegisteredOperator]);
 
   const paymentOperatorName = useMemo(() => {
     if (!payment) return '';
@@ -477,15 +443,15 @@ export const PrintModal: React.FC<PrintModalProps> = ({
   const [capturedImageDataUrl, setCapturedImageDataUrl] = useState<string | null>(null);
   const [capturedBlob, setCapturedBlob] = useState<Blob | null>(null);
   const [selectedMerchantId, setSelectedMerchantId] = useState<string>(
-    merchantStatement?.merchant.id || effectiveInvoice?.merchantId || payment?.merchantId || (merchants[0]?.id || '')
+    merchantStatement?.merchant.id || effectiveInvoice?.merchantId || payment?.merchantId || order?.merchantId || (merchants[0]?.id || '')
   );
   const [customPhone, setCustomPhone] = useState<string>(() => {
-    const targetId = merchantStatement?.merchant.id || effectiveInvoice?.merchantId || payment?.merchantId;
+    const targetId = merchantStatement?.merchant.id || effectiveInvoice?.merchantId || payment?.merchantId || order?.merchantId;
     const m = merchants.find(item => item.id === targetId);
     return merchantStatement?.merchant.phone || m?.phone || '';
   });
 
-  if (!effectiveInvoice && !payment && !expense && !merchantStatement) return null;
+  if (!effectiveInvoice && !payment && !expense && !merchantStatement && !isOrderView) return null;
 
   // Format a Date object's time in authentic Egyptian 12h commercial style
   const formatArabicTime = (d: Date) => {
@@ -736,7 +702,7 @@ export const PrintModal: React.FC<PrintModalProps> = ({
       setCapturedBlob(blob);
 
       // Initialize recipient selection
-      const initialId = invoice?.merchantId || payment?.merchantId || (merchants[0]?.id || '');
+      const initialId = invoice?.merchantId || payment?.merchantId || order?.merchantId || (merchants[0]?.id || '');
       setSelectedMerchantId(initialId);
       const m = merchants.find(item => item.id === initialId);
       setCustomPhone(m?.phone || '');
@@ -888,6 +854,217 @@ export const PrintModal: React.FC<PrintModalProps> = ({
             dir="rtl"
           >
           
+          {/* ==================== 0. WORK ORDER VIEW ==================== */}
+          {isOrderView && order && (() => {
+            const isDelivered = order.status === 'delivered';
+            const isPartial = order.status === 'partially_delivered';
+            const statusLabel = isDelivered
+              ? 'تم التسليم'
+              : isPartial
+              ? 'تسليم جزئي'
+              : 'قيد التحضير';
+            const statusBadgeClass = isDelivered
+              ? 'border-emerald-700 bg-emerald-50 text-emerald-900'
+              : isPartial
+              ? 'border-cyan-700 bg-cyan-50 text-cyan-900'
+              : 'border-amber-700 bg-amber-50 text-amber-900';
+            const statusTextClass = isDelivered
+              ? 'text-emerald-700'
+              : isPartial
+              ? 'text-cyan-700'
+              : 'text-amber-700';
+            const statusSubText = isDelivered
+              ? 'تم تسليم كامل أصناف الطلب للتاجر'
+              : isPartial
+              ? 'تم تسليم جزء من الطلب والباقي قيد التحضير'
+              : 'لم يتم التسليم بعد — مخصص للمراجعة';
+            const orderTotalValue = order.items.reduce(
+              (sum, it) => sum + it.quantityOrdered * it.unitPrice,
+              0
+            ) || order.totalEstimatedAmount;
+            const logoSrc = resolvedTenant?.logoUrl || (role !== 'tenant' ? `${import.meta.env.BASE_URL}app-icon.png` : '');
+
+            return (
+              <div className="space-y-3.5 w-full">
+                {/* Header: Company Logo & Name (Right) + Order # / Date Box (Left) */}
+                <div className="flex items-start justify-between gap-4">
+                  <div className="flex items-center gap-2.5">
+                    {logoSrc && (
+                      <img
+                        src={logoSrc}
+                        alt={effectiveBrandName}
+                        className="w-11 h-11 rounded-xl object-cover border border-slate-200 shrink-0 bg-white"
+                      />
+                    )}
+                    <div>
+                      <h1 className="text-xl sm:text-2xl font-black text-black tracking-tight leading-tight">
+                        {effectiveBrandName}
+                      </h1>
+                      <p className="text-[11px] text-slate-600 font-medium mt-0.5">
+                        النظام المحاسبي الداخلي — بيان طلب شغل
+                      </p>
+                    </div>
+                  </div>
+
+                  <div className="border border-slate-300 rounded-md text-[11px] font-mono-num divide-y divide-slate-200 min-w-[190px] text-right">
+                    <div className="p-1.5 flex justify-between gap-2">
+                      <span className="text-slate-500 font-sans">رقم الطلب:</span>
+                      <span className="font-black text-black">#{order.orderNumber}</span>
+                    </div>
+                    <div className="p-1.5 flex justify-between gap-2">
+                      <span className="text-slate-500 font-sans">تاريخ الطلب:</span>
+                      <span className="font-bold text-black text-[10px]">
+                        {formatDocumentDateTime(order.date, order.createdAt)}
+                      </span>
+                    </div>
+                  </div>
+                </div>
+
+                <div className="border-b-2 border-black my-2"></div>
+
+                {/* Sub-Header: Document Type & Status Badge */}
+                <div className="flex items-center justify-between text-xs gap-2">
+                  <div className="flex items-center gap-2">
+                    <span className="border border-slate-800 px-3 py-0.5 rounded text-[11px] font-bold text-black">
+                      طلب شغل
+                    </span>
+                    <span className={`border px-2.5 py-0.5 rounded text-[11px] font-bold ${statusBadgeClass}`}>
+                      {statusLabel}
+                    </span>
+                  </div>
+                  <span className="text-[10px] text-slate-500 font-mono-num">
+                    {order.items.length} أصناف مطلوبة
+                  </span>
+                </div>
+
+                {/* Two-Box Grid: Merchant & Order Status */}
+                <div className="grid grid-cols-2 gap-2 text-xs">
+                  <div className="border border-slate-300 rounded-md p-2 flex flex-col justify-between min-h-[64px]">
+                    <span className="text-[10px] text-slate-500">الطلب باسم:</span>
+                    <div className="text-sm sm:text-base font-black text-black break-words my-0.5">
+                      {order.merchantName}
+                    </div>
+                    <span className="text-[10px] text-slate-500">التاجر / العميل</span>
+                  </div>
+
+                  <div className="border border-slate-300 rounded-md p-2 flex flex-col justify-between min-h-[64px]">
+                    <span className="text-[10px] text-slate-500">حالة الطلب:</span>
+                    <div className={`text-xs sm:text-sm font-black break-words my-0.5 ${statusTextClass}`}>
+                      {statusLabel}
+                    </div>
+                    <span className="text-[10px] text-slate-500 break-words leading-tight">
+                      {statusSubText}
+                    </span>
+                  </div>
+                </div>
+
+                {/* Items Table */}
+                <div className="border border-slate-300 rounded-md overflow-hidden">
+                  <table className="w-full text-right text-xs border-collapse">
+                    <thead>
+                      <tr className="bg-slate-100/80 border-b border-slate-300 text-[11px] font-bold text-black">
+                        <th className="py-1.5 px-2 border-l border-slate-200">الصنف</th>
+                        <th className="py-1.5 px-2 text-center border-l border-slate-200 w-24">الكمية المطلوبة</th>
+                        {(isPartial || isDelivered) && (
+                          <th className="py-1.5 px-2 text-center border-l border-slate-200 w-20">المسلّم</th>
+                        )}
+                        <th className="py-1.5 px-2 text-center border-l border-slate-200 w-24">سعر الوحدة</th>
+                        <th className="py-1.5 px-2 text-left w-28">الإجمالي</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-slate-200 font-mono-num text-xs">
+                      {order.items.map((it, idx) => (
+                        <tr key={idx}>
+                          <td className="py-1.5 px-2 font-sans font-bold text-black border-l border-slate-200">
+                            {it.productName}
+                          </td>
+                          <td className="py-1.5 px-2 text-center border-l border-slate-200">
+                            {it.quantityOrdered} قطعة
+                          </td>
+                          {(isPartial || isDelivered) && (
+                            <td className="py-1.5 px-2 text-center border-l border-slate-200 text-emerald-700 font-bold">
+                              {it.quantityDelivered} قطعة
+                            </td>
+                          )}
+                          <td className="py-1.5 px-2 text-center border-l border-slate-200">
+                            {formatCurrency(it.unitPrice, currency)}
+                          </td>
+                          <td className="py-1.5 px-2 text-left font-black text-black">
+                            {formatCurrency(it.quantityOrdered * it.unitPrice, currency)}
+                          </td>
+                        </tr>
+                      ))}
+
+                      <tr className="bg-slate-100 border-t-2 border-slate-300 text-xs">
+                        <td
+                          colSpan={isPartial || isDelivered ? 4 : 3}
+                          className="py-1.5 px-2 font-black text-black text-right border-l border-slate-200"
+                        >
+                          إجمالي قيمة الطلب
+                        </td>
+                        <td className="py-1.5 px-2 text-left font-black text-black font-mono-num text-sm">
+                          {formatCurrency(orderTotalValue, currency)}
+                        </td>
+                      </tr>
+
+                      {(isPartial || isDelivered) && (order.deliveredTotalAmount || 0) > 0 && (
+                        <tr className="bg-emerald-50/50 text-xs">
+                          <td
+                            colSpan={4}
+                            className="py-1 px-2 font-bold text-emerald-800 text-right border-l border-slate-200"
+                          >
+                            قيمة ما تم تسليمه
+                          </td>
+                          <td className="py-1 px-2 text-left font-bold text-emerald-800 font-mono-num">
+                            {formatCurrency(order.deliveredTotalAmount || 0, currency)}
+                          </td>
+                        </tr>
+                      )}
+                    </tbody>
+                  </table>
+                </div>
+
+                {/* Review Notice for Undelivered Orders */}
+                {!isDelivered && (
+                  <div className={`p-2.5 rounded-md border text-[11px] font-bold ${
+                    isPartial
+                      ? 'border-cyan-300 bg-cyan-50/70 text-cyan-900'
+                      : 'border-amber-300 bg-amber-50/70 text-amber-900'
+                  }`}>
+                    {isPartial
+                      ? 'ملاحظة للمراجعة: هذا الطلب تم تسليم جزء منه فقط وما زال قيد استكمال التحضير، يرجى مراجعة الأصناف والكميات المتبقية قبل استكمال التسليم.'
+                      : 'ملاحظة للمراجعة: هذا الطلب قيد التحضير ولم يتم تسليمه بعد، يرجى مراجعة الأصناف والكميات والأسعار والتأكيد قبل التسليم.'}
+                  </div>
+                )}
+
+                {/* Notes (if any) */}
+                {order.notes && (
+                  <div className="p-2 border border-dashed border-slate-300 rounded-md text-[10px] text-slate-600">
+                    <span className="font-bold">ملاحظات الطلب: </span>
+                    <span>{order.notes}</span>
+                  </div>
+                )}
+
+                {/* Footer */}
+                <div className="pt-4 border-t border-dashed border-slate-300 space-y-1">
+                  <div className="flex items-center justify-between text-xs text-slate-500">
+                    <div>التوقيع والاعتماد: .......................................</div>
+                    <div className="font-mono-num text-[10px]">
+                      تاريخ طباعة المستند: {formatPrintNowDateTime()}
+                    </div>
+                  </div>
+                  {orderOperatorName && (
+                    <div className="flex justify-end leading-none">
+                      <span className="text-[9px] text-gray-300 select-none">
+                        {orderOperatorName}
+                      </span>
+                    </div>
+                  )}
+                </div>
+              </div>
+            );
+          })()}
+
           {/* ==================== 1. SALES INVOICE VIEW ==================== */}
           {effectiveInvoice && (
             <div className="space-y-3.5 w-full">
