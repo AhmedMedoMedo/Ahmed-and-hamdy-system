@@ -138,69 +138,39 @@ export function isDateInCurrentMonth(dateStr: string, targetMonthKey?: string): 
 }
 
 /**
- * Calculate relative time from ISO date string returning accurate Arabic string
+ * Calculate relative time from ISO date string showing exact days and hours (or hours/minutes)
  */
 export function getTimeAgoArabic(dateString: string): string {
   if (!dateString) return '';
   const past = new Date(dateString);
   if (isNaN(past.getTime())) return '';
 
-  const now = new Date();
-  const diffMs = now.getTime() - past.getTime();
+  const diffMs = Date.now() - past.getTime();
   if (diffMs < 0) return 'الآن';
-  const diffSec = Math.floor(diffMs / 1000);
-  const diffMin = Math.floor(diffSec / 60);
-  const diffHour = Math.floor(diffMin / 60);
-  const diffDay = Math.floor(diffHour / 24);
 
-  if (diffSec < 60) {
-    return 'الآن';
+  const totalMinutes = Math.floor(diffMs / 60000);
+  const totalHours = Math.floor(totalMinutes / 60);
+  const days = Math.floor(totalHours / 24);
+  const hours = Math.floor(totalHours % 24);
+  const minutes = Math.floor(totalMinutes % 60);
+
+  if (days > 0) {
+    if (hours > 0) {
+      return `منذ ${days} يوم و ${hours} ساعة`;
+    }
+    return `منذ ${days} يوم`;
   }
-  if (diffMin === 1) {
-    return 'منذ دقيقة';
+  if (hours > 0) {
+    return `منذ ${hours} ساعة`;
   }
-  if (diffMin === 2) {
-    return 'منذ دقيقتين';
+  if (minutes > 0) {
+    return `منذ ${minutes} دقيقة`;
   }
-  if (diffMin >= 3 && diffMin <= 10) {
-    return `منذ ${diffMin} دقائق`;
-  }
-  if (diffMin < 60) {
-    return `منذ ${diffMin} دقيقة`;
-  }
-  if (diffHour === 1) {
-    return 'منذ ساعة';
-  }
-  if (diffHour === 2) {
-    return 'منذ ساعتين';
-  }
-  if (diffHour >= 3 && diffHour <= 10) {
-    return `منذ ${diffHour} ساعات`;
-  }
-  if (diffHour < 24) {
-    return `منذ ${diffHour} ساعة`;
-  }
-  if (diffDay === 1) {
-    return 'أمس';
-  }
-  if (diffDay === 2) {
-    return 'منذ يومين';
-  }
-  if (diffDay >= 3 && diffDay <= 10) {
-    return `منذ ${diffDay} أيام`;
-  }
-  if (diffDay < 30) {
-    return `منذ ${diffDay} يوماً`;
-  }
-  const diffMonth = Math.floor(diffDay / 30);
-  if (diffMonth === 1) return 'منذ شهر';
-  if (diffMonth === 2) return 'منذ شهرين';
-  if (diffMonth <= 10) return `منذ ${diffMonth} أشهر`;
-  return `منذ ${diffMonth} شهراً`;
+  return 'الآن';
 }
 
 /**
- * Format relative time in Arabic (e.g. منذ 5 دقائق، منذ ساعتين، أمس، منذ يومين...)
+ * Format relative time in Arabic (e.g. منذ 5 دقائق، منذ 3 ساعة، منذ 1 يوم و 6 ساعة)
  */
 export function formatTimeAgoArabic(createdAt?: string, dateStr?: string): string {
   if (createdAt) return getTimeAgoArabic(createdAt);
