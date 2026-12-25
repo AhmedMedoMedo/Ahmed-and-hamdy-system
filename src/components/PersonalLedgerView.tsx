@@ -13,7 +13,8 @@ import {
   Trash2, 
   X, 
   ShieldCheck,
-  Clock
+  Clock,
+  User
 } from 'lucide-react';
 
 export const PersonalLedgerView: React.FC = () => {
@@ -389,6 +390,18 @@ export const PersonalLedgerView: React.FC = () => {
                         </>
                       )}
                     </div>
+                    {(() => {
+                      const creator = (tx.createdBy || '').trim();
+                      if (!creator || creator === 'مستخدم غير معروف' || creator === 'undefined' || creator === 'null') {
+                        return null;
+                      }
+                      return (
+                        <div className="flex items-center gap-1 text-[10.5px] text-amber-700/90 dark:text-amber-400/90 font-medium mt-0.5 min-w-0">
+                          <User className="w-3 h-3 shrink-0" />
+                          <span className="truncate">بواسطة: {creator}</span>
+                        </div>
+                      );
+                    })()}
                   </div>
 
                   <div className="flex items-center gap-2 shrink-0">
