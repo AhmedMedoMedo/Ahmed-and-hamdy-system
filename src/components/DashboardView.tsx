@@ -32,7 +32,8 @@ import {
   Coins,
   Search,
   Wallet,
-  BadgePercent
+  BadgePercent,
+  User
 } from 'lucide-react';
 
 interface DashboardViewProps {
@@ -350,6 +351,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
         isPaid: inv.remainingAmount <= 0,
         isFromOrder,
         notes: inv.notes,
+        createdBy: (inv.createdBy || '').trim(),
         raw: inv,
       };
     });
@@ -368,6 +370,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
       remainingAmount: 0,
       isPaid: true,
       notes: pay.notes,
+      createdBy: (pay.createdBy || '').trim(),
       raw: pay,
     }));
 
@@ -385,6 +388,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
       remainingAmount: 0,
       isPaid: true,
       notes: exp.notes,
+      createdBy: (exp.createdBy || '').trim(),
       raw: exp,
     }));
 
@@ -421,6 +425,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
           remainingAmount: Math.max(0, (ord.totalEstimatedAmount || 0) - (ord.deliveredTotalAmount || 0)),
           isPaid: isDelivered,
           notes: ord.notes,
+          createdBy: (ord.createdBy || '').trim(),
           raw: ord,
         };
       });
@@ -1194,17 +1199,25 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
 
                 {/* Row 2: Date & Time Metadata + Quick Action Buttons */}
                 <div className="flex items-center justify-between gap-2 text-xs">
-                  {/* Clean Date & Time badges without wrapping bullets */}
-                  <div className="flex items-center gap-1.5 text-slate-500 dark:text-slate-400 font-mono-num flex-wrap">
-                    <span className="inline-flex items-center gap-1 text-[11px] font-medium text-slate-600 dark:text-slate-300">
-                      <Calendar className="w-3 h-3 text-slate-400 dark:text-slate-500" />
-                      <span>{formatDateArabic(op.date)}</span>
-                    </span>
-                    <span>•</span>
-                    <span className="flex items-center gap-0.5 text-[10px] text-slate-500 dark:text-slate-400 font-medium">
-                      <Clock className="w-3 h-3 text-slate-400 dark:text-slate-500" />
-                      <span>{getTimeAgoArabic(op.createdAt || op.date)}</span>
-                    </span>
+                  {/* Clean Date & Time + Creator badges */}
+                  <div className="flex flex-col gap-0.5 min-w-0">
+                    <div className="flex items-center gap-1.5 text-slate-500 dark:text-slate-400 font-mono-num flex-wrap">
+                      <span className="inline-flex items-center gap-1 text-[11px] font-medium text-slate-600 dark:text-slate-300">
+                        <Calendar className="w-3 h-3 text-slate-400 dark:text-slate-500" />
+                        <span>{formatDateArabic(op.date)}</span>
+                      </span>
+                      <span>•</span>
+                      <span className="flex items-center gap-0.5 text-[10px] text-slate-500 dark:text-slate-400 font-medium">
+                        <Clock className="w-3 h-3 text-slate-400 dark:text-slate-500" />
+                        <span>{getTimeAgoArabic(op.createdAt || op.date)}</span>
+                      </span>
+                    </div>
+                    {op.createdBy && op.createdBy !== 'مستخدم غير معروف' && op.createdBy !== 'undefined' && op.createdBy !== 'null' && (
+                      <div className="flex items-center gap-1 text-[10.5px] text-amber-700/90 dark:text-amber-400/90 font-medium min-w-0">
+                        <User className="w-3 h-3 shrink-0" />
+                        <span className="truncate">بواسطة: {op.createdBy}</span>
+                      </div>
+                    )}
                   </div>
 
                   {/* Actions Group: Print for ALL operations, Edit/Manage, Delete */}
