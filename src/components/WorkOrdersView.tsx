@@ -55,7 +55,8 @@ export const WorkOrdersView: React.FC<WorkOrdersViewProps> = ({
     deliverWorkOrder,
     saveMerchant,
     saveProduct,
-    showToast 
+    showToast,
+    isPrivacyMode
   } = useApp();
 
   const [searchTerm, setSearchTerm] = useState('');
@@ -753,20 +754,41 @@ export const WorkOrdersView: React.FC<WorkOrdersViewProps> = ({
               </div>
 
               {/* Order Financials & Notes */}
-              <div className="flex items-center justify-between text-xs text-slate-600 dark:text-slate-300 pt-1 pb-2 border-t border-slate-100 dark:border-slate-700/60 font-mono-num">
-                <div>
-                  <span className="text-slate-400 dark:text-slate-500 text-[10px] block">قيمة ما تم تسليمه</span>
-                  <span className="font-bold text-emerald-700 dark:text-emerald-400">
-                    {formatCurrency(order.deliveredTotalAmount || 0, currency)}
-                  </span>
-                </div>
-                <div className="text-left">
-                  <span className="text-slate-400 dark:text-slate-500 text-[10px] block">إجمالي قيمة الطلب</span>
-                  <span className="font-bold text-slate-800 dark:text-white">
-                    {formatCurrency(order.totalEstimatedAmount, currency)}
-                  </span>
-                </div>
-              </div>
+              {(() => {
+                const remainingDeliveryValue = isDelivered
+                  ? 0
+                  : order.items.reduce(
+                      (sum, it) => sum + Math.max(0, Number(it.quantityRemaining) || 0) * (Number(it.unitPrice) || 0),
+                      0
+                    );
+
+                return (
+                  <div className="grid grid-cols-3 gap-2 items-center text-xs text-slate-600 dark:text-slate-300 pt-1.5 pb-2 border-t border-slate-100 dark:border-slate-700/60 font-mono-num">
+                    <div className="min-w-0">
+                      <span className="text-slate-400 dark:text-slate-500 text-[10px] block font-sans truncate">قيمة ما تم تسليمه</span>
+                      <span className="font-bold text-emerald-700 dark:text-emerald-400">
+                        {isPrivacyMode ? '*****' : formatCurrency(order.deliveredTotalAmount || 0, currency)}
+                      </span>
+                    </div>
+                    <div className="text-center min-w-0">
+                      <span className="text-slate-400 dark:text-slate-500 text-[10px] block font-sans truncate">قيمة المتبقي للتسليم</span>
+                      <span className={`font-bold ${
+                        remainingDeliveryValue > 0
+                          ? 'text-amber-600 dark:text-amber-400'
+                          : 'text-slate-400 dark:text-slate-500'
+                      }`}>
+                        {isPrivacyMode ? '*****' : formatCurrency(remainingDeliveryValue, currency)}
+                      </span>
+                    </div>
+                    <div className="text-left min-w-0">
+                      <span className="text-slate-400 dark:text-slate-500 text-[10px] block font-sans truncate">إجمالي قيمة الطلب</span>
+                      <span className="font-bold text-slate-800 dark:text-white">
+                        {isPrivacyMode ? '*****' : formatCurrency(order.totalEstimatedAmount, currency)}
+                      </span>
+                    </div>
+                  </div>
+                );
+              })()}
 
               {order.notes && (
                 <div className="text-[11px] sm:text-xs text-slate-500 dark:text-slate-400 bg-slate-50 dark:bg-slate-900/60 p-1.5 rounded-lg mb-2 border border-slate-100 dark:border-slate-800 text-wrap break-words whitespace-normal">
