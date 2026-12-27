@@ -103,10 +103,13 @@ const MainLayout: React.FC = () => {
     setActiveTab('merchants');
   };
 
-  // Horizontal Swipe Navigation between visible tabs (RTL loop)
+  // Horizontal Swipe Navigation Track (zero re-renders during drag via rAF + direct ref)
   const mainContentRef = useRef<HTMLElement>(null);
-  const slideWrapperRef = useRef<HTMLDivElement>(null);
-  const snapBackTimerRef = useRef<number | null>(null);
+  const trackRef = useRef<HTMLDivElement>(null);
+  const rafIdRef = useRef<number | null>(null);
+  const pendingDragDxRef = useRef<number>(0);
+  const settleTimerRef = useRef<number | null>(null);
+  const isCommittingRef = useRef<boolean>(false);
   const touchSwipeRef = useRef<{
     x: number;
     y: number;
@@ -129,15 +132,41 @@ const MainLayout: React.FC = () => {
     [role, tenantData, showSecretTabs]
   );
 
-  // Directional Slide Transition refs (computed synchronously to avoid any wrong-direction frame flicker)
+  // Adjacent tabs for instant side-by-side live drag (matching inverted RTL swipe direction)
+  const currentTabIndex = visibleTabIds.indexOf(activeTab);
+  const nextTabId =
+    currentTabIndex !== -1 && visibleTabIds.length >= 2
+      ? visibleTabIds[(currentTabIndex + 1) % visibleTabIds.length]
+      : null;
+  const prevTabId =
+    currentTabIndex !== -1 && visibleTabIds.length >= 2
+      ? visibleTabIds[(currentTabIndex - 1 + visibleTabIds.length) % visibleTabIds.length]
+      : null;
+
+  const canPreloadPane = (tabId: string | null): tabId is string =>
+    Boolean(
+      tabId &&
+        tabId !== activeTab &&
+        (tabId === 'dashboard' ||
+          tabId === 'orders' ||
+          tabId === 'personal' ||
+          tabId === 'debts' ||
+          tabId === 'merchants' ||
+          tabId === 'invoices' ||
+          tabId === 'payments' ||
+          tabId === 'products' ||
+          tabId === 'archive')
+    );
+
+  // Directional Slide Transition refs for tap-based tab switches (skipped after live swipe commit)
   const prevTabRef = useRef<string>(activeTab);
-  const pendingSwipeDirRef = useRef<'next' | 'prev' | null>(null);
+  const skipNextEnterAnimRef = useRef<boolean>(false);
   const lastSlideDirRef = useRef<'next' | 'prev' | null>(null);
 
   let slideDirection: 'next' | 'prev' | null = lastSlideDirRef.current;
   if (prevTabRef.current !== activeTab) {
-    if (pendingSwipeDirRef.current) {
-      slideDirection = pendingSwipeDirRef.current;
+    if (skipNextEnterAnimRef.current) {
+      slideDirection = null;
     } else {
       const prevIdx = visibleTabIds.indexOf(prevTabRef.current);
       const nextIdx = visibleTabIds.indexOf(activeTab);
@@ -148,8 +177,20 @@ const MainLayout: React.FC = () => {
   useEffect(() => {
     if (prevTabRef.current !== activeTab) {
       lastSlideDirRef.current = slideDirection;
-      pendingSwipeDirRef.current = null;
+      skipNextEnterAnimRef.current = false;
       prevTabRef.current = activeTab;
+      // Ensure track is cleanly reset if user tapped a tab during a pending settle
+      if (settleTimerRef.current !== null) {
+        window.clearTimeout(settleTimerRef.current);
+        settleTimerRef.current = null;
+      }
+      isCommittingRef.current = false;
+      const trackEl = trackRef.current;
+      if (trackEl) {
+        trackEl.style.transition = '';
+        trackEl.style.transform = '';
+        trackEl.classList.remove('is-sliding');
+      }
     }
   }, [activeTab, slideDirection]);
 
@@ -205,39 +246,65 @@ const MainLayout: React.FC = () => {
       return false;
     };
 
-    const clearSnapBackTimer = () => {
-      if (snapBackTimerRef.current !== null) {
-        window.clearTimeout(snapBackTimerRef.current);
-        snapBackTimerRef.current = null;
+    const cancelRaf = () => {
+      if (rafIdRef.current !== null) {
+        window.cancelAnimationFrame(rafIdRef.current);
+        rafIdRef.current = null;
       }
     };
 
-    const resetWrapperTransformImmediate = () => {
-      clearSnapBackTimer();
-      const el = slideWrapperRef.current;
-      if (!el) return;
-      el.style.transition = '';
-      el.style.transform = '';
-      el.style.willChange = '';
+    const clearSettleTimer = () => {
+      if (settleTimerRef.current !== null) {
+        window.clearTimeout(settleTimerRef.current);
+        settleTimerRef.current = null;
+      }
     };
 
-    const snapBackWrapper = () => {
-      clearSnapBackTimer();
-      const el = slideWrapperRef.current;
-      if (!el || !el.style.transform) return;
-      el.style.transition = 'transform 180ms cubic-bezier(0.2, 0.8, 0.2, 1)';
-      el.style.transform = 'translate3d(0, 0, 0)';
-      snapBackTimerRef.current = window.setTimeout(() => {
-        if (slideWrapperRef.current) {
-          slideWrapperRef.current.style.transition = '';
-          slideWrapperRef.current.style.transform = '';
-          slideWrapperRef.current.style.willChange = '';
+    const resetTrackImmediate = () => {
+      cancelRaf();
+      clearSettleTimer();
+      isCommittingRef.current = false;
+      const trackEl = trackRef.current;
+      if (!trackEl) return;
+      trackEl.style.transition = '';
+      trackEl.style.transform = '';
+      trackEl.classList.remove('is-sliding');
+    };
+
+    const scheduleTrackTranslate = (dx: number) => {
+      pendingDragDxRef.current = dx;
+      if (rafIdRef.current !== null) return;
+      rafIdRef.current = window.requestAnimationFrame(() => {
+        rafIdRef.current = null;
+        const trackEl = trackRef.current;
+        if (!trackEl) return;
+        trackEl.style.transform = `translate3d(${pendingDragDxRef.current}px, 0, 0)`;
+      });
+    };
+
+    const snapBackTrack = () => {
+      cancelRaf();
+      clearSettleTimer();
+      const trackEl = trackRef.current;
+      if (!trackEl || !trackEl.style.transform) return;
+      trackEl.classList.add('is-sliding');
+      trackEl.style.transition = 'transform 180ms cubic-bezier(0.22, 1, 0.36, 1)';
+      trackEl.style.transform = 'translate3d(0, 0, 0)';
+      settleTimerRef.current = window.setTimeout(() => {
+        const el = trackRef.current;
+        if (el) {
+          el.style.transition = '';
+          el.style.transform = '';
+          el.classList.remove('is-sliding');
         }
-        snapBackTimerRef.current = null;
+        settleTimerRef.current = null;
       }, 190);
     };
 
     const handleTouchStart = (e: TouchEvent) => {
+      if (isCommittingRef.current) {
+        resetTrackImmediate();
+      }
       if (e.touches.length !== 1) {
         touchSwipeRef.current.valid = false;
         touchSwipeRef.current.lockedAxis = 'none';
@@ -254,7 +321,7 @@ const MainLayout: React.FC = () => {
         return;
       }
 
-      clearSnapBackTimer();
+      clearSettleTimer();
       const touch = e.touches[0];
       touchSwipeRef.current = {
         x: touch.clientX,
@@ -270,7 +337,7 @@ const MainLayout: React.FC = () => {
       if (e.touches.length !== 1) {
         start.valid = false;
         start.lockedAxis = 'none';
-        snapBackWrapper();
+        snapBackTrack();
         return;
       }
 
@@ -282,6 +349,11 @@ const MainLayout: React.FC = () => {
         if (Math.abs(dx) < 8 && Math.abs(dy) < 8) return;
         if (Math.abs(dx) > Math.abs(dy) * 1.25) {
           start.lockedAxis = 'horizontal';
+          const trackEl = trackRef.current;
+          if (trackEl) {
+            trackEl.classList.add('is-sliding');
+            trackEl.style.transition = 'none';
+          }
         } else {
           start.lockedAxis = 'vertical';
           return;
@@ -289,28 +361,13 @@ const MainLayout: React.FC = () => {
       }
 
       if (start.lockedAxis !== 'horizontal') return;
-      const el = slideWrapperRef.current;
-      if (!el) return;
-
-      // Apply smooth finger tracking with gentle resistance (stronger at first/last tab edges)
-      const currentIndex = visibleTabIds.indexOf(activeTab);
-      const isEdgePull =
-        (currentIndex === 0 && dx < 0) ||
-        (currentIndex === visibleTabIds.length - 1 && dx > 0);
-      const absDx = Math.abs(dx);
-      const sign = dx >= 0 ? 1 : -1;
-      const damped =
-        absDx <= 72 ? absDx * (isEdgePull ? 0.35 : 0.72) : (isEdgePull ? 72 * 0.35 : 72 * 0.72) + (absDx - 72) * (isEdgePull ? 0.16 : 0.32);
-
-      el.style.transition = 'none';
-      el.style.willChange = 'transform';
-      el.style.transform = `translate3d(${sign * damped}px, 0, 0)`;
+      scheduleTrackTranslate(dx);
     };
 
     const handleTouchCancel = () => {
       touchSwipeRef.current.valid = false;
       touchSwipeRef.current.lockedAxis = 'none';
-      snapBackWrapper();
+      snapBackTrack();
     };
 
     const handleTouchEnd = (e: TouchEvent) => {
@@ -319,9 +376,10 @@ const MainLayout: React.FC = () => {
       touchSwipeRef.current.valid = false;
       const wasHorizontal = start.lockedAxis === 'horizontal';
       start.lockedAxis = 'none';
+      cancelRaf();
 
       if (hasOpenOverlay() || isEditableElement(document.activeElement) || e.changedTouches.length === 0) {
-        if (wasHorizontal) snapBackWrapper();
+        if (wasHorizontal) snapBackTrack();
         return;
       }
 
@@ -330,29 +388,52 @@ const MainLayout: React.FC = () => {
       const deltaY = touch.clientY - start.y;
 
       if (Math.abs(deltaX) < 80 || Math.abs(deltaX) <= Math.abs(deltaY) * 1.6) {
-        if (wasHorizontal) snapBackWrapper();
+        if (wasHorizontal) snapBackTrack();
         return;
       }
 
-      const currentIndex = visibleTabIds.indexOf(activeTab);
-      if (currentIndex === -1 || visibleTabIds.length < 2) {
-        if (wasHorizontal) snapBackWrapper();
+      const idx = visibleTabIds.indexOf(activeTab);
+      if (idx === -1 || visibleTabIds.length < 2) {
+        if (wasHorizontal) snapBackTrack();
         return;
       }
-
-      resetWrapperTransformImmediate();
 
       // Swipe Right (deltaX > 0) => next tab; Swipe Left (deltaX < 0) => previous tab
       const isNext = deltaX > 0;
-      const nextIndex = isNext
-        ? (currentIndex + 1) % visibleTabIds.length
-        : (currentIndex - 1 + visibleTabIds.length) % visibleTabIds.length;
+      const targetTabId = isNext
+        ? visibleTabIds[(idx + 1) % visibleTabIds.length]
+        : visibleTabIds[(idx - 1 + visibleTabIds.length) % visibleTabIds.length];
 
-      pendingSwipeDirRef.current = isNext ? 'next' : 'prev';
-      setActiveTab(visibleTabIds[nextIndex]);
-      if (window.scrollY > 0) {
-        window.scrollTo({ top: 0, behavior: 'auto' });
+      const trackEl = trackRef.current;
+      if (!trackEl) {
+        skipNextEnterAnimRef.current = false;
+        setActiveTab(targetTabId);
+        return;
       }
+
+      const width = trackEl.getBoundingClientRect().width || window.innerWidth;
+      const targetX = isNext ? width : -width;
+      isCommittingRef.current = true;
+      clearSettleTimer();
+      trackEl.classList.add('is-sliding');
+      trackEl.style.transition = 'transform 180ms cubic-bezier(0.22, 1, 0.36, 1)';
+      trackEl.style.transform = `translate3d(${targetX}px, 0, 0)`;
+
+      settleTimerRef.current = window.setTimeout(() => {
+        const el = trackRef.current;
+        if (el) {
+          el.style.transition = '';
+          el.style.transform = '';
+          el.classList.remove('is-sliding');
+        }
+        settleTimerRef.current = null;
+        isCommittingRef.current = false;
+        skipNextEnterAnimRef.current = true;
+        setActiveTab(targetTabId);
+        if (window.scrollY > 0) {
+          window.scrollTo({ top: 0, behavior: 'auto' });
+        }
+      }, 185);
     };
 
     mainEl.addEventListener('touchstart', handleTouchStart, { passive: true });
@@ -361,13 +442,210 @@ const MainLayout: React.FC = () => {
     mainEl.addEventListener('touchcancel', handleTouchCancel, { passive: true });
 
     return () => {
-      clearSnapBackTimer();
+      cancelRaf();
+      clearSettleTimer();
       mainEl.removeEventListener('touchstart', handleTouchStart);
       mainEl.removeEventListener('touchmove', handleTouchMove);
       mainEl.removeEventListener('touchend', handleTouchEnd);
       mainEl.removeEventListener('touchcancel', handleTouchCancel);
     };
   }, [activeTab, visibleTabIds, hasAppLevelModal, setActiveTab]);
+
+  const noop = () => {};
+
+  const renderTabContent = (tabId: string, isPreview: boolean) => {
+    switch (tabId) {
+      case 'dashboard':
+        return (
+          <DashboardView
+            onOpenNewInvoice={isPreview ? noop : () => handleOpenNewInvoice()}
+            onOpenNewPayment={isPreview ? noop : () => handleOpenNewPayment()}
+            onOpenNewMerchant={
+              isPreview
+                ? noop
+                : () => {
+                    setSelectedMerchantForView(null);
+                    setActiveTab('merchants');
+                  }
+            }
+            onOpenNewProduct={isPreview ? noop : () => setActiveTab('products')}
+            onOpenNewOrder={isPreview ? noop : () => setActiveTab('orders')}
+            onSelectMerchant={isPreview ? noop : handleSelectMerchant}
+            onEditInvoice={isPreview ? undefined : handleEditInvoice}
+            onEditPayment={isPreview ? undefined : handleEditPayment}
+            onPrintInvoice={
+              isPreview
+                ? undefined
+                : (inv, balanceCtx) => {
+                    setPrintableBalanceContext(balanceCtx || null);
+                    setPrintableInvoice(inv);
+                  }
+            }
+            onPrintPayment={
+              isPreview
+                ? undefined
+                : (pay, balanceCtx) => {
+                    setPrintableBalanceContext(balanceCtx || null);
+                    setPrintablePayment(pay);
+                  }
+            }
+            onPrintOrder={
+              isPreview
+                ? undefined
+                : (ord) => {
+                    setPrintableBalanceContext(null);
+                    setPrintableOrder(ord);
+                  }
+            }
+            onPrintExpense={
+              isPreview
+                ? undefined
+                : (exp) => {
+                    setPrintableBalanceContext(null);
+                    setPrintableExpense(exp);
+                  }
+            }
+          />
+        );
+      case 'tenants':
+        return role === 'admin' && !isPreview ? <TenantsManager /> : null;
+      case 'orders':
+        return (
+          <WorkOrdersView
+            onSelectMerchant={isPreview ? noop : handleSelectMerchant}
+            onPrintInvoice={
+              isPreview
+                ? undefined
+                : (inv) => {
+                    setPrintableBalanceContext(null);
+                    setPrintableInvoice(inv);
+                  }
+            }
+            onPrintOrder={
+              isPreview
+                ? undefined
+                : (ord) => {
+                    setPrintableBalanceContext(null);
+                    setPrintableOrder(ord);
+                  }
+            }
+          />
+        );
+      case 'debts':
+        return (
+          <MerchantDebtsView
+            onSelectMerchant={isPreview ? noop : handleSelectMerchant}
+            onOpenNewPayment={isPreview ? noop : (merchantId) => handleOpenNewPayment(merchantId)}
+            onOpenNewInvoice={isPreview ? noop : (merchantId) => handleOpenNewInvoice(merchantId)}
+          />
+        );
+      case 'personal':
+        return <PersonalLedgerView />;
+      case 'merchants':
+        return (
+          <MerchantsView
+            initialSelectedMerchantId={isPreview ? null : selectedMerchantForView}
+            onClearSelectedMerchant={isPreview ? noop : () => setSelectedMerchantForView(null)}
+            onOpenNewInvoiceWithMerchant={isPreview ? noop : (mId) => handleOpenNewInvoice(mId)}
+            onOpenNewPaymentWithMerchant={isPreview ? noop : (mId) => handleOpenNewPayment(mId)}
+            onEditInvoice={isPreview ? undefined : handleEditInvoice}
+            onEditPayment={isPreview ? undefined : handleEditPayment}
+            onPrintInvoice={
+              isPreview
+                ? undefined
+                : (inv, balanceCtx) => {
+                    setPrintableBalanceContext(balanceCtx || null);
+                    setPrintableInvoice(inv);
+                  }
+            }
+            onPrintPayment={
+              isPreview
+                ? undefined
+                : (pay, balanceCtx) => {
+                    setPrintableBalanceContext(balanceCtx || null);
+                    setPrintablePayment(pay);
+                  }
+            }
+            onPrintMerchantStatement={
+              isPreview
+                ? undefined
+                : (stmt) => {
+                    setPrintableBalanceContext(null);
+                    setPrintableMerchantStatement(stmt);
+                  }
+            }
+          />
+        );
+      case 'invoices':
+        return (
+          <InvoicesView
+            initialOpenCreate={isPreview ? false : autoOpenInvoice}
+            initialEditingInvoice={isPreview ? null : editingInvoiceForView}
+            initialMerchantId={isPreview ? null : invoiceMerchantId}
+            initialProduct={isPreview ? null : invoicePreselectedProduct}
+            onClearInitialCreate={
+              isPreview
+                ? noop
+                : () => {
+                    setAutoOpenInvoice(false);
+                    setEditingInvoiceForView(null);
+                    setInvoiceMerchantId(null);
+                    setInvoicePreselectedProduct(null);
+                  }
+            }
+            onPrintInvoice={
+              isPreview
+                ? undefined
+                : (inv) => {
+                    setPrintableBalanceContext(null);
+                    setPrintableInvoice(inv);
+                  }
+            }
+            onSelectMerchant={isPreview ? noop : handleSelectMerchant}
+          />
+        );
+      case 'payments':
+        return (
+          <PaymentsView
+            initialOpenCreate={isPreview ? false : autoOpenPayment}
+            initialEditingPayment={isPreview ? null : editingPaymentForView}
+            initialMerchantId={isPreview ? null : paymentMerchantId}
+            onClearInitialCreate={
+              isPreview
+                ? noop
+                : () => {
+                    setAutoOpenPayment(false);
+                    setEditingPaymentForView(null);
+                    setPaymentMerchantId(null);
+                  }
+            }
+            onPrintPayment={
+              isPreview
+                ? undefined
+                : (pay) => {
+                    setPrintableBalanceContext(null);
+                    setPrintablePayment(pay);
+                  }
+            }
+            onSelectMerchant={isPreview ? noop : handleSelectMerchant}
+          />
+        );
+      case 'products':
+        return (
+          <ProductsView
+            onSellProduct={isPreview ? noop : (product) => handleOpenNewInvoice(undefined, product)}
+          />
+        );
+      case 'archive':
+        return <MonthlyArchiveView />;
+      case 'logs':
+        return !isPreview ? <ActivityLogView /> : null;
+      case 'recycle_bin':
+        return !isPreview ? <RecycleBinView /> : null;
+      default:
+        return null;
+    }
+  };
 
   return (
     <div className="min-h-screen bg-slate-200/60 dark:bg-slate-950 font-sans transition-colors duration-200" dir="rtl">
@@ -394,159 +672,41 @@ const MainLayout: React.FC = () => {
           <TopNav showSecretTabs={showSecretTabs} />
         </div>
 
-        {/* Main Content Area */}
-        <main ref={mainContentRef} className="flex-1 px-3 pt-3 pb-8 overflow-x-clip">
-          <div
-            ref={slideWrapperRef}
-            key={activeTab}
-            className={
-              slideDirection === 'next'
-                ? 'tab-slide-next'
-                : slideDirection === 'prev'
-                ? 'tab-slide-prev'
-                : undefined
-            }
-          >
-          {activeTab === 'dashboard' && (
-            <DashboardView
-              onOpenNewInvoice={() => handleOpenNewInvoice()}
-              onOpenNewPayment={() => handleOpenNewPayment()}
-              onOpenNewMerchant={() => {
-                setSelectedMerchantForView(null);
-                setActiveTab('merchants');
-              }}
-              onOpenNewProduct={() => setActiveTab('products')}
-              onOpenNewOrder={() => setActiveTab('orders')}
-              onSelectMerchant={handleSelectMerchant}
-              onEditInvoice={handleEditInvoice}
-              onEditPayment={handleEditPayment}
-              onPrintInvoice={(inv, balanceCtx) => {
-                setPrintableBalanceContext(balanceCtx || null);
-                setPrintableInvoice(inv);
-              }}
-              onPrintPayment={(pay, balanceCtx) => {
-                setPrintableBalanceContext(balanceCtx || null);
-                setPrintablePayment(pay);
-              }}
-              onPrintOrder={(ord) => {
-                setPrintableBalanceContext(null);
-                setPrintableOrder(ord);
-              }}
-              onPrintExpense={(exp) => {
-                setPrintableBalanceContext(null);
-                setPrintableExpense(exp);
-              }}
-            />
-          )}
+        {/* Main Content Area (Header & TopNav remain strictly static) */}
+        <main ref={mainContentRef} className="flex-1 overflow-x-clip touch-pan-y">
+          <div ref={trackRef} className="tab-track">
+            {canPreloadPane(nextTabId) && (
+              <div
+                key={nextTabId}
+                aria-hidden="true"
+                className="tab-pane tab-pane-side tab-pane-next px-3 pt-3 pb-8"
+              >
+                {renderTabContent(nextTabId, true)}
+              </div>
+            )}
 
-          {activeTab === 'tenants' && role === 'admin' && (
-            <TenantsManager />
-          )}
+            <div
+              key={activeTab}
+              className={`tab-pane px-3 pt-3 pb-8 ${
+                slideDirection === 'next'
+                  ? 'tab-slide-next'
+                  : slideDirection === 'prev'
+                  ? 'tab-slide-prev'
+                  : ''
+              }`}
+            >
+              {renderTabContent(activeTab, false)}
+            </div>
 
-          {activeTab === 'orders' && (
-            <WorkOrdersView 
-              onSelectMerchant={handleSelectMerchant}
-              onPrintInvoice={(inv) => {
-                setPrintableBalanceContext(null);
-                setPrintableInvoice(inv);
-              }}
-              onPrintOrder={(ord) => {
-                setPrintableBalanceContext(null);
-                setPrintableOrder(ord);
-              }}
-            />
-          )}
-
-          {activeTab === 'debts' && (
-            <MerchantDebtsView
-              onSelectMerchant={handleSelectMerchant}
-              onOpenNewPayment={(merchantId) => handleOpenNewPayment(merchantId)}
-              onOpenNewInvoice={(merchantId) => handleOpenNewInvoice(merchantId)}
-            />
-          )}
-
-          {activeTab === 'personal' && (
-            <PersonalLedgerView />
-          )}
-
-          {activeTab === 'merchants' && (
-            <MerchantsView
-              initialSelectedMerchantId={selectedMerchantForView}
-              onClearSelectedMerchant={() => setSelectedMerchantForView(null)}
-              onOpenNewInvoiceWithMerchant={(mId) => handleOpenNewInvoice(mId)}
-              onOpenNewPaymentWithMerchant={(mId) => handleOpenNewPayment(mId)}
-              onEditInvoice={handleEditInvoice}
-              onEditPayment={handleEditPayment}
-              onPrintInvoice={(inv, balanceCtx) => {
-                setPrintableBalanceContext(balanceCtx || null);
-                setPrintableInvoice(inv);
-              }}
-              onPrintPayment={(pay, balanceCtx) => {
-                setPrintableBalanceContext(balanceCtx || null);
-                setPrintablePayment(pay);
-              }}
-              onPrintMerchantStatement={(stmt) => {
-                setPrintableBalanceContext(null);
-                setPrintableMerchantStatement(stmt);
-              }}
-            />
-          )}
-
-          {activeTab === 'invoices' && (
-            <InvoicesView
-              initialOpenCreate={autoOpenInvoice}
-              initialEditingInvoice={editingInvoiceForView}
-              initialMerchantId={invoiceMerchantId}
-              initialProduct={invoicePreselectedProduct}
-              onClearInitialCreate={() => {
-                setAutoOpenInvoice(false);
-                setEditingInvoiceForView(null);
-                setInvoiceMerchantId(null);
-                setInvoicePreselectedProduct(null);
-              }}
-              onPrintInvoice={(inv) => {
-                setPrintableBalanceContext(null);
-                setPrintableInvoice(inv);
-              }}
-              onSelectMerchant={handleSelectMerchant}
-            />
-          )}
-
-          {activeTab === 'payments' && (
-            <PaymentsView
-              initialOpenCreate={autoOpenPayment}
-              initialEditingPayment={editingPaymentForView}
-              initialMerchantId={paymentMerchantId}
-              onClearInitialCreate={() => {
-                setAutoOpenPayment(false);
-                setEditingPaymentForView(null);
-                setPaymentMerchantId(null);
-              }}
-              onPrintPayment={(pay) => {
-                setPrintableBalanceContext(null);
-                setPrintablePayment(pay);
-              }}
-              onSelectMerchant={handleSelectMerchant}
-            />
-          )}
-
-          {activeTab === 'products' && (
-            <ProductsView
-              onSellProduct={(product) => handleOpenNewInvoice(undefined, product)}
-            />
-          )}
-
-          {activeTab === 'archive' && (
-            <MonthlyArchiveView />
-          )}
-
-          {activeTab === 'logs' && (
-            <ActivityLogView />
-          )}
-
-          {activeTab === 'recycle_bin' && (
-            <RecycleBinView />
-          )}
+            {prevTabId !== nextTabId && canPreloadPane(prevTabId) && (
+              <div
+                key={prevTabId}
+                aria-hidden="true"
+                className="tab-pane tab-pane-side tab-pane-prev px-3 pt-3 pb-8"
+              >
+                {renderTabContent(prevTabId, true)}
+              </div>
+            )}
           </div>
         </main>
 
