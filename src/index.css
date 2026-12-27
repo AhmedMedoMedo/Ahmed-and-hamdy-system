@@ -37,11 +37,11 @@ textarea {
   color: #94a3b8;
 }
 
-/* Smooth 60fps horizontal slide transition between tabs */
+/* Smooth 60fps Binance-style horizontal slide transition between tabs */
 @keyframes tabSlideInNext {
   from {
-    opacity: 0.25;
-    transform: translate3d(-32px, 0, 0);
+    opacity: 0.92;
+    transform: translate3d(-24%, 0, 0);
   }
   to {
     opacity: 1;
@@ -51,8 +51,8 @@ textarea {
 
 @keyframes tabSlideInPrev {
   from {
-    opacity: 0.25;
-    transform: translate3d(32px, 0, 0);
+    opacity: 0.92;
+    transform: translate3d(24%, 0, 0);
   }
   to {
     opacity: 1;
@@ -61,13 +61,13 @@ textarea {
 }
 
 .tab-slide-next {
-  animation: tabSlideInNext 240ms cubic-bezier(0.22, 1, 0.36, 1);
-  will-change: transform, opacity;
+  animation: tabSlideInNext 200ms cubic-bezier(0.2, 0.8, 0.2, 1);
+  will-change: transform;
 }
 
 .tab-slide-prev {
-  animation: tabSlideInPrev 240ms cubic-bezier(0.22, 1, 0.36, 1);
-  will-change: transform, opacity;
+  animation: tabSlideInPrev 200ms cubic-bezier(0.2, 0.8, 0.2, 1);
+  will-change: transform;
 }
 
 @media (prefers-reduced-motion: reduce) {

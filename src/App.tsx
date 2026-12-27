@@ -105,10 +105,18 @@ const MainLayout: React.FC = () => {
 
   // Horizontal Swipe Navigation between visible tabs (RTL loop)
   const mainContentRef = useRef<HTMLElement>(null);
-  const touchSwipeRef = useRef<{ x: number; y: number; valid: boolean }>({
+  const slideWrapperRef = useRef<HTMLDivElement>(null);
+  const snapBackTimerRef = useRef<number | null>(null);
+  const touchSwipeRef = useRef<{
+    x: number;
+    y: number;
+    valid: boolean;
+    lockedAxis: 'none' | 'horizontal' | 'vertical';
+  }>({
     x: 0,
     y: 0,
     valid: false,
+    lockedAxis: 'none',
   });
 
   const visibleTabIds = useMemo(
@@ -197,55 +205,142 @@ const MainLayout: React.FC = () => {
       return false;
     };
 
+    const clearSnapBackTimer = () => {
+      if (snapBackTimerRef.current !== null) {
+        window.clearTimeout(snapBackTimerRef.current);
+        snapBackTimerRef.current = null;
+      }
+    };
+
+    const resetWrapperTransformImmediate = () => {
+      clearSnapBackTimer();
+      const el = slideWrapperRef.current;
+      if (!el) return;
+      el.style.transition = '';
+      el.style.transform = '';
+      el.style.willChange = '';
+    };
+
+    const snapBackWrapper = () => {
+      clearSnapBackTimer();
+      const el = slideWrapperRef.current;
+      if (!el || !el.style.transform) return;
+      el.style.transition = 'transform 180ms cubic-bezier(0.2, 0.8, 0.2, 1)';
+      el.style.transform = 'translate3d(0, 0, 0)';
+      snapBackTimerRef.current = window.setTimeout(() => {
+        if (slideWrapperRef.current) {
+          slideWrapperRef.current.style.transition = '';
+          slideWrapperRef.current.style.transform = '';
+          slideWrapperRef.current.style.willChange = '';
+        }
+        snapBackTimerRef.current = null;
+      }, 190);
+    };
+
     const handleTouchStart = (e: TouchEvent) => {
       if (e.touches.length !== 1) {
         touchSwipeRef.current.valid = false;
+        touchSwipeRef.current.lockedAxis = 'none';
         return;
       }
       if (hasOpenOverlay() || isEditableElement(document.activeElement)) {
         touchSwipeRef.current.valid = false;
+        touchSwipeRef.current.lockedAxis = 'none';
         return;
       }
       if (isInsideInteractiveOrHorizontalScroller(e.target)) {
         touchSwipeRef.current.valid = false;
+        touchSwipeRef.current.lockedAxis = 'none';
         return;
       }
 
+      clearSnapBackTimer();
       const touch = e.touches[0];
       touchSwipeRef.current = {
         x: touch.clientX,
         y: touch.clientY,
         valid: true,
+        lockedAxis: 'none',
       };
     };
 
     const handleTouchMove = (e: TouchEvent) => {
+      const start = touchSwipeRef.current;
+      if (!start.valid) return;
       if (e.touches.length !== 1) {
-        touchSwipeRef.current.valid = false;
+        start.valid = false;
+        start.lockedAxis = 'none';
+        snapBackWrapper();
+        return;
       }
+
+      const touch = e.touches[0];
+      const dx = touch.clientX - start.x;
+      const dy = touch.clientY - start.y;
+
+      if (start.lockedAxis === 'none') {
+        if (Math.abs(dx) < 8 && Math.abs(dy) < 8) return;
+        if (Math.abs(dx) > Math.abs(dy) * 1.25) {
+          start.lockedAxis = 'horizontal';
+        } else {
+          start.lockedAxis = 'vertical';
+          return;
+        }
+      }
+
+      if (start.lockedAxis !== 'horizontal') return;
+      const el = slideWrapperRef.current;
+      if (!el) return;
+
+      // Apply smooth finger tracking with gentle resistance (stronger at first/last tab edges)
+      const currentIndex = visibleTabIds.indexOf(activeTab);
+      const isEdgePull =
+        (currentIndex === 0 && dx < 0) ||
+        (currentIndex === visibleTabIds.length - 1 && dx > 0);
+      const absDx = Math.abs(dx);
+      const sign = dx >= 0 ? 1 : -1;
+      const damped =
+        absDx <= 72 ? absDx * (isEdgePull ? 0.35 : 0.72) : (isEdgePull ? 72 * 0.35 : 72 * 0.72) + (absDx - 72) * (isEdgePull ? 0.16 : 0.32);
+
+      el.style.transition = 'none';
+      el.style.willChange = 'transform';
+      el.style.transform = `translate3d(${sign * damped}px, 0, 0)`;
     };
 
     const handleTouchCancel = () => {
       touchSwipeRef.current.valid = false;
+      touchSwipeRef.current.lockedAxis = 'none';
+      snapBackWrapper();
     };
 
     const handleTouchEnd = (e: TouchEvent) => {
       const start = touchSwipeRef.current;
       if (!start.valid) return;
       touchSwipeRef.current.valid = false;
+      const wasHorizontal = start.lockedAxis === 'horizontal';
+      start.lockedAxis = 'none';
 
-      if (hasOpenOverlay() || isEditableElement(document.activeElement)) return;
-      if (e.changedTouches.length === 0) return;
+      if (hasOpenOverlay() || isEditableElement(document.activeElement) || e.changedTouches.length === 0) {
+        if (wasHorizontal) snapBackWrapper();
+        return;
+      }
 
       const touch = e.changedTouches[0];
       const deltaX = touch.clientX - start.x;
       const deltaY = touch.clientY - start.y;
 
-      if (Math.abs(deltaX) < 80) return;
-      if (Math.abs(deltaX) <= Math.abs(deltaY) * 1.6) return;
+      if (Math.abs(deltaX) < 80 || Math.abs(deltaX) <= Math.abs(deltaY) * 1.6) {
+        if (wasHorizontal) snapBackWrapper();
+        return;
+      }
 
       const currentIndex = visibleTabIds.indexOf(activeTab);
-      if (currentIndex === -1 || visibleTabIds.length < 2) return;
+      if (currentIndex === -1 || visibleTabIds.length < 2) {
+        if (wasHorizontal) snapBackWrapper();
+        return;
+      }
+
+      resetWrapperTransformImmediate();
 
       // Swipe Right (deltaX > 0) => next tab; Swipe Left (deltaX < 0) => previous tab
       const isNext = deltaX > 0;
@@ -266,6 +361,7 @@ const MainLayout: React.FC = () => {
     mainEl.addEventListener('touchcancel', handleTouchCancel, { passive: true });
 
     return () => {
+      clearSnapBackTimer();
       mainEl.removeEventListener('touchstart', handleTouchStart);
       mainEl.removeEventListener('touchmove', handleTouchMove);
       mainEl.removeEventListener('touchend', handleTouchEnd);
@@ -299,8 +395,9 @@ const MainLayout: React.FC = () => {
         </div>
 
         {/* Main Content Area */}
-        <main ref={mainContentRef} className="flex-1 px-3 pt-3 pb-8 overflow-x-hidden">
+        <main ref={mainContentRef} className="flex-1 px-3 pt-3 pb-8 overflow-x-clip">
           <div
+            ref={slideWrapperRef}
             key={activeTab}
             className={
               slideDirection === 'next'
