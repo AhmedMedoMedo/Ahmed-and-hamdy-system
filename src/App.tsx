@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useRef, useMemo } from 'react';
+import React, { useState, useEffect, useLayoutEffect, useRef, useMemo } from 'react';
 import { AppProvider, useApp } from './context/AppContext';
 import { AuthProvider, useAuth } from './context/AuthContext';
 import { Header } from './components/Header';
@@ -109,6 +109,8 @@ const MainLayout: React.FC = () => {
   const rafIdRef = useRef<number | null>(null);
   const pendingDragDxRef = useRef<number>(0);
   const settleTimerRef = useRef<number | null>(null);
+  const transitionEndCleanupRef = useRef<(() => void) | null>(null);
+  const pendingCommitTabRef = useRef<string | null>(null);
   const isCommittingRef = useRef<boolean>(false);
   const touchSwipeRef = useRef<{
     x: number;
@@ -174,23 +176,40 @@ const MainLayout: React.FC = () => {
     }
   }
 
-  useEffect(() => {
-    if (prevTabRef.current !== activeTab) {
-      lastSlideDirRef.current = slideDirection;
-      skipNextEnterAnimRef.current = false;
-      prevTabRef.current = activeTab;
-      // Ensure track is cleanly reset if user tapped a tab during a pending settle
-      if (settleTimerRef.current !== null) {
-        window.clearTimeout(settleTimerRef.current);
-        settleTimerRef.current = null;
-      }
-      isCommittingRef.current = false;
-      const trackEl = trackRef.current;
-      if (trackEl) {
-        trackEl.style.transition = '';
-        trackEl.style.transform = '';
-        trackEl.classList.remove('is-sliding');
-      }
+  // Synchronously zero track offset BEFORE browser paint once the new activeTab commits
+  useLayoutEffect(() => {
+    if (prevTabRef.current === activeTab) return;
+
+    lastSlideDirRef.current = slideDirection;
+    const wasSwipeCommit = skipNextEnterAnimRef.current;
+    skipNextEnterAnimRef.current = false;
+    prevTabRef.current = activeTab;
+    pendingCommitTabRef.current = null;
+    isCommittingRef.current = false;
+
+    if (settleTimerRef.current !== null) {
+      window.clearTimeout(settleTimerRef.current);
+      settleTimerRef.current = null;
+    }
+    if (transitionEndCleanupRef.current) {
+      transitionEndCleanupRef.current();
+      transitionEndCleanupRef.current = null;
+    }
+
+    const trackEl = trackRef.current;
+    if (trackEl) {
+      trackEl.style.transition = 'none';
+      trackEl.style.transform = '';
+      trackEl.classList.remove('is-sliding');
+      window.requestAnimationFrame(() => {
+        if (trackRef.current && !isCommittingRef.current) {
+          trackRef.current.style.transition = '';
+        }
+      });
+    }
+
+    if (wasSwipeCommit && window.scrollY > 0) {
+      window.scrollTo({ top: 0, behavior: 'auto' });
     }
   }, [activeTab, slideDirection]);
 
@@ -258,15 +277,20 @@ const MainLayout: React.FC = () => {
         window.clearTimeout(settleTimerRef.current);
         settleTimerRef.current = null;
       }
+      if (transitionEndCleanupRef.current) {
+        transitionEndCleanupRef.current();
+        transitionEndCleanupRef.current = null;
+      }
     };
 
     const resetTrackImmediate = () => {
       cancelRaf();
       clearSettleTimer();
       isCommittingRef.current = false;
+      pendingCommitTabRef.current = null;
       const trackEl = trackRef.current;
       if (!trackEl) return;
-      trackEl.style.transition = '';
+      trackEl.style.transition = 'none';
       trackEl.style.transform = '';
       trackEl.classList.remove('is-sliding');
     };
@@ -290,21 +314,62 @@ const MainLayout: React.FC = () => {
       trackEl.classList.add('is-sliding');
       trackEl.style.transition = 'transform 180ms cubic-bezier(0.22, 1, 0.36, 1)';
       trackEl.style.transform = 'translate3d(0, 0, 0)';
-      settleTimerRef.current = window.setTimeout(() => {
+
+      let finished = false;
+      const finishSnapBack = () => {
+        if (finished) return;
+        finished = true;
+        clearSettleTimer();
         const el = trackRef.current;
         if (el) {
-          el.style.transition = '';
+          el.style.transition = 'none';
           el.style.transform = '';
           el.classList.remove('is-sliding');
+          window.requestAnimationFrame(() => {
+            if (trackRef.current && !touchSwipeRef.current.valid && !isCommittingRef.current) {
+              trackRef.current.style.transition = '';
+            }
+          });
         }
-        settleTimerRef.current = null;
-      }, 190);
+      };
+
+      const onEnd = (ev: TransitionEvent) => {
+        if (ev.target === trackEl && ev.propertyName === 'transform') {
+          finishSnapBack();
+        }
+      };
+      trackEl.addEventListener('transitionend', onEnd);
+      transitionEndCleanupRef.current = () => trackEl.removeEventListener('transitionend', onEnd);
+      settleTimerRef.current = window.setTimeout(finishSnapBack, 210);
     };
 
     const handleTouchStart = (e: TouchEvent) => {
+      // Cancel any in-flight transition/animation immediately on a fresh touch
       if (isCommittingRef.current) {
-        resetTrackImmediate();
+        const pendingTab = pendingCommitTabRef.current;
+        clearSettleTimer();
+        cancelRaf();
+        if (pendingTab && pendingTab !== activeTab) {
+          skipNextEnterAnimRef.current = true;
+          setActiveTab(pendingTab);
+        } else {
+          resetTrackImmediate();
+        }
+      } else {
+        clearSettleTimer();
+        const trackEl = trackRef.current;
+        if (trackEl && (trackEl.style.transition || trackEl.style.transform)) {
+          trackEl.style.transition = 'none';
+          trackEl.style.transform = '';
+          trackEl.classList.remove('is-sliding');
+        }
+        // Cancel any running CSS keyframe enter animation on the active pane
+        const activePane = trackEl?.querySelector('.tab-slide-next, .tab-slide-prev') as HTMLElement | null;
+        if (activePane) {
+          activePane.classList.remove('tab-slide-next', 'tab-slide-prev');
+        }
       }
+
       if (e.touches.length !== 1) {
         touchSwipeRef.current.valid = false;
         touchSwipeRef.current.lockedAxis = 'none';
@@ -321,7 +386,6 @@ const MainLayout: React.FC = () => {
         return;
       }
 
-      clearSettleTimer();
       const touch = e.touches[0];
       touchSwipeRef.current = {
         x: touch.clientX,
@@ -414,26 +478,30 @@ const MainLayout: React.FC = () => {
       const width = trackEl.getBoundingClientRect().width || window.innerWidth;
       const targetX = isNext ? width : -width;
       isCommittingRef.current = true;
+      pendingCommitTabRef.current = targetTabId;
       clearSettleTimer();
       trackEl.classList.add('is-sliding');
       trackEl.style.transition = 'transform 180ms cubic-bezier(0.22, 1, 0.36, 1)';
       trackEl.style.transform = `translate3d(${targetX}px, 0, 0)`;
 
-      settleTimerRef.current = window.setTimeout(() => {
-        const el = trackRef.current;
-        if (el) {
-          el.style.transition = '';
-          el.style.transform = '';
-          el.classList.remove('is-sliding');
-        }
-        settleTimerRef.current = null;
-        isCommittingRef.current = false;
+      // Keep track at targetX until React commits the new activeTab in useLayoutEffect (zero jump/flash)
+      let committed = false;
+      const commitActiveTab = () => {
+        if (committed) return;
+        committed = true;
+        clearSettleTimer();
         skipNextEnterAnimRef.current = true;
         setActiveTab(targetTabId);
-        if (window.scrollY > 0) {
-          window.scrollTo({ top: 0, behavior: 'auto' });
+      };
+
+      const onEnd = (ev: TransitionEvent) => {
+        if (ev.target === trackEl && ev.propertyName === 'transform') {
+          commitActiveTab();
         }
-      }, 185);
+      };
+      trackEl.addEventListener('transitionend', onEnd);
+      transitionEndCleanupRef.current = () => trackEl.removeEventListener('transitionend', onEnd);
+      settleTimerRef.current = window.setTimeout(commitActiveTab, 210);
     };
 
     mainEl.addEventListener('touchstart', handleTouchStart, { passive: true });
@@ -673,13 +741,13 @@ const MainLayout: React.FC = () => {
         </div>
 
         {/* Main Content Area (Header & TopNav remain strictly static) */}
-        <main ref={mainContentRef} className="flex-1 overflow-x-clip touch-pan-y">
+        <main ref={mainContentRef} className="flex-1 w-full min-w-full max-w-full box-border overflow-x-clip touch-pan-y">
           <div ref={trackRef} className="tab-track">
             {canPreloadPane(nextTabId) && (
               <div
                 key={nextTabId}
                 aria-hidden="true"
-                className="tab-pane tab-pane-side tab-pane-next px-3 pt-3 pb-8"
+                className="tab-pane tab-pane-side tab-pane-next min-w-full max-w-full box-border px-3 pt-3 pb-8"
               >
                 {renderTabContent(nextTabId, true)}
               </div>
@@ -687,7 +755,7 @@ const MainLayout: React.FC = () => {
 
             <div
               key={activeTab}
-              className={`tab-pane px-3 pt-3 pb-8 ${
+              className={`tab-pane min-w-full max-w-full box-border px-3 pt-3 pb-8 ${
                 slideDirection === 'next'
                   ? 'tab-slide-next'
                   : slideDirection === 'prev'
@@ -702,7 +770,7 @@ const MainLayout: React.FC = () => {
               <div
                 key={prevTabId}
                 aria-hidden="true"
-                className="tab-pane tab-pane-side tab-pane-prev px-3 pt-3 pb-8"
+                className="tab-pane tab-pane-side tab-pane-prev min-w-full max-w-full box-border px-3 pt-3 pb-8"
               >
                 {renderTabContent(prevTabId, true)}
               </div>
