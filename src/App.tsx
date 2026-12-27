@@ -121,6 +121,30 @@ const MainLayout: React.FC = () => {
     [role, tenantData, showSecretTabs]
   );
 
+  // Directional Slide Transition refs (computed synchronously to avoid any wrong-direction frame flicker)
+  const prevTabRef = useRef<string>(activeTab);
+  const pendingSwipeDirRef = useRef<'next' | 'prev' | null>(null);
+  const lastSlideDirRef = useRef<'next' | 'prev' | null>(null);
+
+  let slideDirection: 'next' | 'prev' | null = lastSlideDirRef.current;
+  if (prevTabRef.current !== activeTab) {
+    if (pendingSwipeDirRef.current) {
+      slideDirection = pendingSwipeDirRef.current;
+    } else {
+      const prevIdx = visibleTabIds.indexOf(prevTabRef.current);
+      const nextIdx = visibleTabIds.indexOf(activeTab);
+      slideDirection = prevIdx !== -1 && nextIdx !== -1 && nextIdx < prevIdx ? 'prev' : 'next';
+    }
+  }
+
+  useEffect(() => {
+    if (prevTabRef.current !== activeTab) {
+      lastSlideDirRef.current = slideDirection;
+      pendingSwipeDirRef.current = null;
+      prevTabRef.current = activeTab;
+    }
+  }, [activeTab, slideDirection]);
+
   const hasAppLevelModal = Boolean(
     isLocked ||
       isSettingsOpen ||
@@ -223,12 +247,13 @@ const MainLayout: React.FC = () => {
       const currentIndex = visibleTabIds.indexOf(activeTab);
       if (currentIndex === -1 || visibleTabIds.length < 2) return;
 
-      // Swipe Left (deltaX < 0) => next tab; Swipe Right (deltaX > 0) => previous tab
-      const nextIndex =
-        deltaX < 0
-          ? (currentIndex + 1) % visibleTabIds.length
-          : (currentIndex - 1 + visibleTabIds.length) % visibleTabIds.length;
+      // Swipe Right (deltaX > 0) => next tab; Swipe Left (deltaX < 0) => previous tab
+      const isNext = deltaX > 0;
+      const nextIndex = isNext
+        ? (currentIndex + 1) % visibleTabIds.length
+        : (currentIndex - 1 + visibleTabIds.length) % visibleTabIds.length;
 
+      pendingSwipeDirRef.current = isNext ? 'next' : 'prev';
       setActiveTab(visibleTabIds[nextIndex]);
       if (window.scrollY > 0) {
         window.scrollTo({ top: 0, behavior: 'auto' });
@@ -274,7 +299,17 @@ const MainLayout: React.FC = () => {
         </div>
 
         {/* Main Content Area */}
-        <main ref={mainContentRef} className="flex-1 px-3 pt-3 pb-8">
+        <main ref={mainContentRef} className="flex-1 px-3 pt-3 pb-8 overflow-x-hidden">
+          <div
+            key={activeTab}
+            className={
+              slideDirection === 'next'
+                ? 'tab-slide-next'
+                : slideDirection === 'prev'
+                ? 'tab-slide-prev'
+                : undefined
+            }
+          >
           {activeTab === 'dashboard' && (
             <DashboardView
               onOpenNewInvoice={() => handleOpenNewInvoice()}
@@ -415,6 +450,7 @@ const MainLayout: React.FC = () => {
           {activeTab === 'recycle_bin' && (
             <RecycleBinView />
           )}
+          </div>
         </main>
 
         {/* Settings Modal */}
