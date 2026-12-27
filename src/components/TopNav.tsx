@@ -15,6 +15,50 @@ import {
   Activity
 } from 'lucide-react';
 
+interface TopNavTabMeta {
+  id: string;
+  permissionKey?: string;
+}
+
+const ORDERED_NAV_TAB_META: TopNavTabMeta[] = [
+  { id: 'dashboard', permissionKey: 'showHome' },
+  { id: 'orders', permissionKey: 'showWorkOrders' },
+  { id: 'personal', permissionKey: 'showPersonal' },
+  { id: 'debts', permissionKey: 'showDebts' },
+  { id: 'merchants', permissionKey: 'showMerchants' },
+  { id: 'invoices' },
+  { id: 'payments' },
+  { id: 'products' },
+  { id: 'archive', permissionKey: 'showArchive' },
+  { id: 'logs', permissionKey: 'showActivityLog' },
+  { id: 'recycle_bin' },
+];
+
+export function getVisibleNavTabIds(
+  role: string | null,
+  permissions: Record<string, boolean | undefined> | undefined,
+  showSecretTabs = false
+): string[] {
+  const canAccess = (feature: string) => {
+    if (role === 'admin') return true;
+    if (!permissions) return true;
+    return permissions[feature] !== false;
+  };
+
+  return ORDERED_NAV_TAB_META.filter((tab) => {
+    if (tab.permissionKey && !canAccess(tab.permissionKey)) {
+      return false;
+    }
+    if (tab.id === 'logs' && role !== 'tenant' && !showSecretTabs) {
+      return false;
+    }
+    if (tab.id === 'logs' && role === 'tenant' && permissions?.showActivityLog === undefined && !showSecretTabs) {
+      return false;
+    }
+    return true;
+  }).map((tab) => tab.id);
+}
+
 interface TopNavProps {
   showSecretTabs?: boolean;
 }

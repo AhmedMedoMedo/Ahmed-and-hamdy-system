@@ -1,8 +1,8 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef, useMemo } from 'react';
 import { AppProvider, useApp } from './context/AppContext';
 import { AuthProvider, useAuth } from './context/AuthContext';
 import { Header } from './components/Header';
-import { TopNav } from './components/TopNav';
+import { TopNav, getVisibleNavTabIds } from './components/TopNav';
 import { LoginView } from './components/LoginView';
 import { TenantsManager } from './components/TenantsManager';
 import { DashboardView } from './components/DashboardView';
@@ -34,7 +34,7 @@ const MainLayout: React.FC = () => {
     storeName,
     showToast
   } = useApp();
-  const { role } = useAuth();
+  const { role, tenantData } = useAuth();
 
   // Easter Egg: Secret 5-tap reveal for Owner tabs (Activity Log)
   const [, setHeaderTapCount] = useState(0);
@@ -103,6 +103,151 @@ const MainLayout: React.FC = () => {
     setActiveTab('merchants');
   };
 
+  // Horizontal Swipe Navigation between visible tabs (RTL loop)
+  const mainContentRef = useRef<HTMLElement>(null);
+  const touchSwipeRef = useRef<{ x: number; y: number; valid: boolean }>({
+    x: 0,
+    y: 0,
+    valid: false,
+  });
+
+  const visibleTabIds = useMemo(
+    () =>
+      getVisibleNavTabIds(
+        role,
+        tenantData?.permissions as Record<string, boolean | undefined> | undefined,
+        showSecretTabs
+      ),
+    [role, tenantData, showSecretTabs]
+  );
+
+  const hasAppLevelModal = Boolean(
+    isLocked ||
+      isSettingsOpen ||
+      printableInvoice ||
+      printablePayment ||
+      printableOrder ||
+      printableExpense ||
+      printableMerchantStatement
+  );
+
+  useEffect(() => {
+    const mainEl = mainContentRef.current;
+    if (!mainEl) return;
+
+    const isEditableElement = (el: Element | null): boolean => {
+      if (!el) return false;
+      const tag = el.tagName;
+      if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return true;
+      return el instanceof HTMLElement && el.isContentEditable;
+    };
+
+    const hasOpenOverlay = (): boolean => {
+      if (hasAppLevelModal) return true;
+      return Boolean(document.querySelector('[role="dialog"], [aria-modal="true"], .fixed.inset-0'));
+    };
+
+    const isInsideInteractiveOrHorizontalScroller = (target: EventTarget | null): boolean => {
+      let node = target instanceof HTMLElement ? target : null;
+      while (node && node !== mainEl) {
+        if (
+          isEditableElement(node) ||
+          node.tagName === 'NAV' ||
+          node.getAttribute('role') === 'dialog' ||
+          node.getAttribute('role') === 'listbox' ||
+          node.getAttribute('aria-modal') === 'true' ||
+          node.dataset.swipeIgnore === 'true'
+        ) {
+          return true;
+        }
+        const style = window.getComputedStyle(node);
+        const overflowX = style.overflowX;
+        if (
+          (overflowX === 'auto' || overflowX === 'scroll') &&
+          node.scrollWidth > node.clientWidth + 2
+        ) {
+          return true;
+        }
+        node = node.parentElement;
+      }
+      return false;
+    };
+
+    const handleTouchStart = (e: TouchEvent) => {
+      if (e.touches.length !== 1) {
+        touchSwipeRef.current.valid = false;
+        return;
+      }
+      if (hasOpenOverlay() || isEditableElement(document.activeElement)) {
+        touchSwipeRef.current.valid = false;
+        return;
+      }
+      if (isInsideInteractiveOrHorizontalScroller(e.target)) {
+        touchSwipeRef.current.valid = false;
+        return;
+      }
+
+      const touch = e.touches[0];
+      touchSwipeRef.current = {
+        x: touch.clientX,
+        y: touch.clientY,
+        valid: true,
+      };
+    };
+
+    const handleTouchMove = (e: TouchEvent) => {
+      if (e.touches.length !== 1) {
+        touchSwipeRef.current.valid = false;
+      }
+    };
+
+    const handleTouchCancel = () => {
+      touchSwipeRef.current.valid = false;
+    };
+
+    const handleTouchEnd = (e: TouchEvent) => {
+      const start = touchSwipeRef.current;
+      if (!start.valid) return;
+      touchSwipeRef.current.valid = false;
+
+      if (hasOpenOverlay() || isEditableElement(document.activeElement)) return;
+      if (e.changedTouches.length === 0) return;
+
+      const touch = e.changedTouches[0];
+      const deltaX = touch.clientX - start.x;
+      const deltaY = touch.clientY - start.y;
+
+      if (Math.abs(deltaX) < 80) return;
+      if (Math.abs(deltaX) <= Math.abs(deltaY) * 1.6) return;
+
+      const currentIndex = visibleTabIds.indexOf(activeTab);
+      if (currentIndex === -1 || visibleTabIds.length < 2) return;
+
+      // Swipe Left (deltaX < 0) => next tab; Swipe Right (deltaX > 0) => previous tab
+      const nextIndex =
+        deltaX < 0
+          ? (currentIndex + 1) % visibleTabIds.length
+          : (currentIndex - 1 + visibleTabIds.length) % visibleTabIds.length;
+
+      setActiveTab(visibleTabIds[nextIndex]);
+      if (window.scrollY > 0) {
+        window.scrollTo({ top: 0, behavior: 'auto' });
+      }
+    };
+
+    mainEl.addEventListener('touchstart', handleTouchStart, { passive: true });
+    mainEl.addEventListener('touchmove', handleTouchMove, { passive: true });
+    mainEl.addEventListener('touchend', handleTouchEnd, { passive: true });
+    mainEl.addEventListener('touchcancel', handleTouchCancel, { passive: true });
+
+    return () => {
+      mainEl.removeEventListener('touchstart', handleTouchStart);
+      mainEl.removeEventListener('touchmove', handleTouchMove);
+      mainEl.removeEventListener('touchend', handleTouchEnd);
+      mainEl.removeEventListener('touchcancel', handleTouchCancel);
+    };
+  }, [activeTab, visibleTabIds, hasAppLevelModal, setActiveTab]);
+
   return (
     <div className="min-h-screen bg-slate-200/60 dark:bg-slate-950 font-sans transition-colors duration-200" dir="rtl">
       
@@ -129,7 +274,7 @@ const MainLayout: React.FC = () => {
         </div>
 
         {/* Main Content Area */}
-        <main className="flex-1 px-3 pt-3 pb-8">
+        <main ref={mainContentRef} className="flex-1 px-3 pt-3 pb-8">
           {activeTab === 'dashboard' && (
             <DashboardView
               onOpenNewInvoice={() => handleOpenNewInvoice()}
