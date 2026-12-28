@@ -20,6 +20,12 @@ import { PrintModal } from './components/PrintModal';
 import { SettingsModal } from './components/SettingsModal';
 import { SecurityLockModal } from './components/SecurityLockModal';
 import type { Invoice, Payment, Product, WorkOrder, Expense, MerchantStatementPrintData, PrintBalanceContext } from './types';
+import { generatePWAIconSet } from './utils/iconProcessor';
+import {
+  applyDynamicManifest,
+  buildTenantSlug,
+  ensureDefaultDarkModeForTenant,
+} from './utils/pwaManager';
 import { CheckCircle2 } from 'lucide-react';
 
 const MainLayout: React.FC = () => {
@@ -825,87 +831,43 @@ const AppGate: React.FC = () => {
   const { isAuthenticated, role, tenantData } = useAuth();
 
   useEffect(() => {
-    const appName =
-      role === 'tenant' && tenantData?.name
-        ? tenantData.name
-        : 'Ahmed And Hamdy';
+    let cancelled = false;
+    const isTenant = role === 'tenant' && Boolean(tenantData);
 
-    const rawIcon =
-      role === 'tenant' && tenantData?.logoUrl
-        ? tenantData.logoUrl
-        : 'pwa-192x192.png';
+    ensureDefaultDarkModeForTenant(isTenant);
 
-    const rawIcon512 =
-      role === 'tenant' && tenantData?.logoUrl
-        ? tenantData.logoUrl
-        : 'pwa-512x512.png';
-
-    const baseHref =
-      typeof window !== 'undefined'
-        ? new URL('.', document.baseURI || window.location.href).href
-        : '.';
-
-    const resolveAssetUrl = (path: string) => {
-      if (path.startsWith('http') || path.startsWith('data:')) return path;
-      const cleanPath = path.replace(/^\/+/, '');
-      return typeof window !== 'undefined'
-        ? new URL(cleanPath, baseHref).href
-        : `./${cleanPath}`;
-    };
-
-    const appIcon = resolveAssetUrl(rawIcon);
-    const appIcon512 = resolveAssetUrl(rawIcon512);
-    const defaultAppIcon = resolveAssetUrl('app-icon.png');
-
-    document.title = appName;
-
-    const appleTitleMeta = document.querySelector('meta[name="apple-mobile-web-app-title"]');
-    if (appleTitleMeta) {
-      appleTitleMeta.setAttribute('content', appName);
+    // Sync URL ?tenant= param so Chromium install prompt matches the sub-tenant's isolated start_url & id
+    try {
+      const url = new URL(window.location.href);
+      if (isTenant && tenantData) {
+        const slug = buildTenantSlug(tenantData);
+        if (url.searchParams.get('tenant') !== slug) {
+          url.searchParams.set('tenant', slug);
+          url.searchParams.delete('app');
+          window.history.replaceState(window.history.state, '', url.toString());
+        }
+      } else if (isAuthenticated && role === 'admin' && url.searchParams.has('tenant')) {
+        url.searchParams.delete('tenant');
+        window.history.replaceState(window.history.state, '', url.toString());
+      }
+    } catch {
+      // Ignore history API restrictions
     }
 
-    const appleTouchIcon = document.querySelector('link[rel="apple-touch-icon"]') as HTMLLinkElement | null;
-    if (appleTouchIcon) {
-      appleTouchIcon.href = role === 'tenant' && tenantData?.logoUrl ? appIcon : defaultAppIcon;
-    }
+    // Apply immediately so title, theme, icons, and manifest are never stale
+    applyDynamicManifest({ role, tenantData, iconSet: null });
 
-    const faviconLink = document.querySelector('link[rel="icon"]') as HTMLLinkElement | null;
-    if (faviconLink) {
-      faviconLink.href = role === 'tenant' && tenantData?.logoUrl ? appIcon : defaultAppIcon;
-    }
-
-    const dynamicManifest = {
-      name: appName,
-      short_name: appName,
-      start_url: baseHref,
-      scope: baseHref,
-      display: 'standalone',
-      background_color: '#0f172a',
-      theme_color: '#0f172a',
-      icons: [
-        {
-          src: appIcon,
-          sizes: '192x192',
-          type: 'image/png',
-        },
-        {
-          src: appIcon512,
-          sizes: '512x512',
-          type: 'image/png',
-        },
-      ],
-    };
-
-    const blob = new Blob([JSON.stringify(dynamicManifest)], { type: 'application/json' });
-    const manifestUrl = URL.createObjectURL(blob);
-
-    const manifestLink = document.querySelector('link[rel="manifest"]') as HTMLLinkElement | null;
-    if (manifestLink) {
-      manifestLink.setAttribute('href', manifestUrl);
+    // For sub-tenants with custom logos, auto-crop to 1:1 with safe padding and generate real PNG icons
+    if (isTenant && tenantData?.logoUrl) {
+      generatePWAIconSet(tenantData.logoUrl).then((iconSet) => {
+        if (!cancelled && iconSet) {
+          applyDynamicManifest({ role, tenantData, iconSet });
+        }
+      });
     }
 
     return () => {
-      URL.revokeObjectURL(manifestUrl);
+      cancelled = true;
     };
   }, [isAuthenticated, role, tenantData]);
 

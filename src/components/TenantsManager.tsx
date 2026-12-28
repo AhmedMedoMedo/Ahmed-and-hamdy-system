@@ -16,6 +16,7 @@ import {
 } from '../context/AuthContext';
 import { useApp } from '../context/AppContext';
 import { formatDateArabic } from '../utils/formatters';
+import { processUploadedTenantLogo, type PWAIconSet } from '../utils/iconProcessor';
 import { ConfirmModal } from './ConfirmModal';
 import {
   Building2,
@@ -61,6 +62,9 @@ export const TenantsManager: React.FC = () => {
   const [editingTenantId, setEditingTenantId] = useState<string | null>(null);
   const [name, setName] = useState('');
   const [logoUrl, setLogoUrl] = useState('');
+  const [generatedIcons, setGeneratedIcons] = useState<PWAIconSet | null>(null);
+  const [isProcessingLogo, setIsProcessingLogo] = useState(false);
+  const [logoMeta, setLogoMeta] = useState<{ format: string; sizeKb: number } | null>(null);
   const [pin, setPin] = useState('');
   const [permissions, setPermissions] = useState<Required<TenantPermissions>>({
     ...DEFAULT_TENANT_PERMISSIONS,
@@ -144,6 +148,8 @@ export const TenantsManager: React.FC = () => {
     setEditingTenantId(null);
     setName('');
     setLogoUrl('');
+    setGeneratedIcons(null);
+    setLogoMeta(null);
     setPin('');
     setPermissions({ ...DEFAULT_TENANT_PERMISSIONS });
     setFormError(null);
@@ -153,6 +159,8 @@ export const TenantsManager: React.FC = () => {
     setEditingTenantId(tenant.id);
     setName(tenant.name);
     setLogoUrl(tenant.logoUrl || '');
+    setGeneratedIcons(null);
+    setLogoMeta(null);
     setPin(tenant.pin);
     setPermissions({
       showHome: tenant.permissions?.showHome !== false,
@@ -177,59 +185,31 @@ export const TenantsManager: React.FC = () => {
     }));
   };
 
-  const handleImageUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
+  const handleImageUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     e.target.value = '';
     if (!file) return;
 
-    const reader = new FileReader();
-    reader.onload = () => {
-      if (typeof reader.result !== 'string') return;
-      const img = new Image();
-      img.onload = () => {
-        const MAX_SIZE = 256;
-        let { width, height } = img;
+    if (!file.type.startsWith('image/')) {
+      setFormError('يرجى اختيار ملف صورة صالح (PNG / JPG / WebP)');
+      return;
+    }
 
-        if (width > height) {
-          if (width > MAX_SIZE) {
-            height = Math.round((height * MAX_SIZE) / width);
-            width = MAX_SIZE;
-          }
-        } else {
-          if (height > MAX_SIZE) {
-            width = Math.round((width * MAX_SIZE) / height);
-            height = MAX_SIZE;
-          }
-        }
-
-        const canvas = document.createElement('canvas');
-        canvas.width = Math.max(1, width);
-        canvas.height = Math.max(1, height);
-
-        const ctx = canvas.getContext('2d');
-        if (!ctx) {
-          setFormError('تعذر معالجة الصورة على هذا المتصفح');
-          return;
-        }
-
-        ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
-        let compressedDataUrl = canvas.toDataURL('image/webp', 0.8);
-        if (!compressedDataUrl.startsWith('data:image/webp')) {
-          compressedDataUrl = canvas.toDataURL('image/jpeg', 0.8);
-        }
-
-        setLogoUrl(compressedDataUrl);
-        if (formError) setFormError(null);
-      };
-      img.onerror = () => {
-        setFormError('تعذر قراءة ملف الصورة المختار، يرجى اختيار صورة صالحة');
-      };
-      img.src = reader.result;
-    };
-    reader.onerror = () => {
-      setFormError('حدث خطأ أثناء تحميل الصورة من الجهاز');
-    };
-    reader.readAsDataURL(file);
+    setIsProcessingLogo(true);
+    setFormError(null);
+    try {
+      const processed = await processUploadedTenantLogo(file);
+      setLogoUrl(processed.logoDataUrl);
+      setGeneratedIcons(processed.icons);
+      setLogoMeta({
+        format: processed.format.toUpperCase(),
+        sizeKb: Math.max(1, Math.round(processed.sizeBytes / 1024)),
+      });
+    } catch {
+      setFormError('تعذر معالجة وضغط الصورة المختارة، يرجى اختيار صورة أخرى');
+    } finally {
+      setIsProcessingLogo(false);
+    }
   };
 
   const handleSubmitTenant = async (e: React.FormEvent) => {
@@ -462,8 +442,18 @@ export const TenantsManager: React.FC = () => {
                 htmlFor="logo-upload"
                 className="inline-flex items-center gap-2 px-3.5 py-2 rounded-xl border border-dashed border-emerald-300 dark:border-emerald-700 bg-emerald-50/70 dark:bg-emerald-950/30 hover:bg-emerald-100/80 dark:hover:bg-emerald-900/40 text-emerald-700 dark:text-emerald-300 font-bold text-xs cursor-pointer transition-colors"
               >
-                <Upload className="w-4 h-4 shrink-0" />
-                <span>{logoUrl ? 'تغيير صورة الشعار' : 'رفع صورة الشعار من الجهاز'}</span>
+                {isProcessingLogo ? (
+                  <Loader2 className="w-4 h-4 shrink-0 animate-spin" />
+                ) : (
+                  <Upload className="w-4 h-4 shrink-0" />
+                )}
+                <span>
+                  {isProcessingLogo
+                    ? 'جاري القص وتجهيز الأيقونات...'
+                    : logoUrl
+                    ? 'تغيير صورة الشعار'
+                    : 'رفع صورة الشعار من الجهاز'}
+                </span>
               </label>
 
               {logoUrl ? (
@@ -471,11 +461,23 @@ export const TenantsManager: React.FC = () => {
                   <img
                     src={logoUrl}
                     alt="معاينة الشعار"
-                    className="w-12 h-12 rounded-full object-cover border border-slate-200 dark:border-slate-700 shrink-0"
+                    className="w-12 h-12 rounded-xl object-cover border border-slate-200 dark:border-slate-700 shrink-0"
                   />
+                  <div className="text-[10px] leading-snug text-slate-500 dark:text-slate-400">
+                    <span className="block font-bold text-emerald-700 dark:text-emerald-400">
+                      مربع 1:1 بهامش أمان
+                    </span>
+                    <span className="block font-mono-num">
+                      {logoMeta ? `${logoMeta.format} • ${logoMeta.sizeKb}KB` : 'جاهز للتثبيت'}
+                    </span>
+                  </div>
                   <button
                     type="button"
-                    onClick={() => setLogoUrl('')}
+                    onClick={() => {
+                      setLogoUrl('');
+                      setGeneratedIcons(null);
+                      setLogoMeta(null);
+                    }}
                     className="inline-flex items-center gap-1 px-2 py-1 rounded-lg bg-rose-50 dark:bg-rose-950/50 hover:bg-rose-100 dark:hover:bg-rose-900/60 text-rose-600 dark:text-rose-400 text-[11px] font-bold transition-colors cursor-pointer"
                     title="حذف الصورة"
                   >
@@ -486,10 +488,31 @@ export const TenantsManager: React.FC = () => {
               ) : (
                 <span className="inline-flex items-center gap-1.5 text-[11px] text-slate-400 dark:text-slate-500">
                   <ImageIcon className="w-3.5 h-3.5" />
-                  <span>يتم ضغط الصورة تلقائياً لتناسب الحفظ السحابي</span>
+                  <span>يتم قصها مربع 1:1 وتوليد مقاسات 192 / 512 / iOS تلقائياً</span>
                 </span>
               )}
             </div>
+            {generatedIcons && (
+              <div className="mt-2 flex items-center gap-3 flex-wrap text-[10px] text-slate-500 dark:text-slate-400 bg-slate-50/80 dark:bg-slate-900/50 px-2.5 py-1.5 rounded-xl border border-slate-200/70 dark:border-slate-700/60">
+                <span className="font-bold text-slate-600 dark:text-slate-300">المقاسات المولّدة:</span>
+                <span className="inline-flex items-center gap-1">
+                  <img src={generatedIcons.icon192} alt="192" className="w-5 h-5 rounded-md border border-slate-200 dark:border-slate-700" />
+                  <span className="font-mono-num">192px</span>
+                </span>
+                <span className="inline-flex items-center gap-1">
+                  <img src={generatedIcons.icon512} alt="512" className="w-5 h-5 rounded-md border border-slate-200 dark:border-slate-700" />
+                  <span className="font-mono-num">512px</span>
+                </span>
+                <span className="inline-flex items-center gap-1">
+                  <img src={generatedIcons.maskable512} alt="Maskable" className="w-5 h-5 rounded-full border border-slate-200 dark:border-slate-700" />
+                  <span>Maskable</span>
+                </span>
+                <span className="inline-flex items-center gap-1">
+                  <img src={generatedIcons.appleTouchIcon} alt="iOS" className="w-5 h-5 rounded-md border border-slate-200 dark:border-slate-700" />
+                  <span>iOS 180</span>
+                </span>
+              </div>
+            )}
           </div>
 
           <div>

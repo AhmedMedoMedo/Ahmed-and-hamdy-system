@@ -1,9 +1,9 @@
 import {createRoot} from 'react-dom/client';
 import App from './App.tsx';
 import './index.css';
-import { registerSW } from 'virtual:pwa-register';
+import { registerScopedServiceWorker } from './utils/pwaManager';
 
-// Register PWA service worker
-registerSW({ immediate: true });
+// Register scoped PWA service worker
+registerScopedServiceWorker();
 
 createRoot(document.getElementById('root')!).render(<App />);

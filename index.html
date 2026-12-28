@@ -7,10 +7,30 @@
     <meta name="mobile-web-app-capable" content="yes">
     <meta name="apple-mobile-web-app-capable" content="yes">
     <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
-    <meta name="apple-mobile-web-app-title" content="Ahmed & Hamdy">
-    <link rel="manifest" href="/manifest.json" />
-    <link rel="apple-touch-icon" href="/app-icon.png">
-    <link rel="icon" type="image/png" href="/app-icon.png">
+    <meta name="apple-mobile-web-app-title" content="Ahmed&Hamdy">
+    <link rel="apple-touch-icon" sizes="180x180" href="./apple-touch-icon.png">
+    <link rel="icon" type="image/png" href="./pwa-192x192.png">
+    <script>
+      (function () {
+        try {
+          var raw = localStorage.getItem('ah_saas_auth_session_v1');
+          var parsed = raw ? JSON.parse(raw) : null;
+          var isTenant = parsed && parsed.role === 'tenant' && parsed.tenantData;
+          var themeKey = 'account_app_theme';
+          if (isTenant) {
+            var tid = String(parsed.tenantData.pin || parsed.tenantData.id || '').trim().replace(/\//g, '_');
+            if (tid) themeKey = 'tenant_' + tid + '_account_app_theme';
+            if (parsed.tenantData.name) {
+              document.title = String(parsed.tenantData.name);
+            }
+          }
+          var saved = localStorage.getItem(themeKey);
+          if (saved === 'dark' || (isTenant && saved === null)) {
+            document.documentElement.classList.add('dark');
+          }
+        } catch (e) {}
+      })();
+    </script>
     <title>نظام الحسابات وإدارة التجار والأرشيف الشهري</title>
     <meta name="description" content="نظام محاسبي متكامل وشامل لإدارة التجار، فواتير البيع والخصومات، استلام الدفعات، الحساب الشخصي المستقل، والترحيل والأرشيف الشهري" />
     <meta property="og:title" content="نظام الحسابات وإدارة التجار والأرشيف الشهري" />

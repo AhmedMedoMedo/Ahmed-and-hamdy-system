@@ -279,12 +279,15 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   const [authLoading, setAuthLoading] = useState(true);
   const [cloudConnected, setCloudConnected] = useState(false);
   
-  // Theme state (Dark Mode / Light Mode)
+  // Theme state (Dark Mode / Light Mode — default to Dark Mode for sub-tenants on first open)
   const [isDarkMode, setIsDarkMode] = useState<boolean>(() => {
     try {
-      return localStorage.getItem(getScopedStorageKey(STORAGE_KEYS.theme)) === 'dark';
+      const saved = localStorage.getItem(getScopedStorageKey(STORAGE_KEYS.theme));
+      if (saved === 'dark') return true;
+      if (saved === 'light') return false;
+      return isTenantSession();
     } catch {
-      return false;
+      return isTenantSession();
     }
   });
 
