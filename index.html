@@ -21,12 +21,41 @@
             var tid = String(parsed.tenantData.pin || parsed.tenantData.id || '').trim().replace(/\//g, '_');
             if (tid) themeKey = 'tenant_' + tid + '_account_app_theme';
             if (parsed.tenantData.name) {
-              document.title = String(parsed.tenantData.name);
+              var bName = String(parsed.tenantData.name).trim();
+              document.title = bName;
+              var titleMeta = document.querySelector('meta[name="apple-mobile-web-app-title"]');
+              if (titleMeta) titleMeta.setAttribute('content', Array.from(bName).slice(0, 12).join('').trim());
             }
           }
           var saved = localStorage.getItem(themeKey);
           if (saved === 'dark' || (isTenant && saved === null)) {
             document.documentElement.classList.add('dark');
+          }
+
+          var pwaMetaRaw = localStorage.getItem('ah_tenant_pwa_active_v1');
+          if (pwaMetaRaw && (isTenant || window.location.search.indexOf('tenant=') !== -1)) {
+            var pwaMeta = JSON.parse(pwaMetaRaw);
+            if (pwaMeta && pwaMeta.name) {
+              document.title = pwaMeta.name;
+              var am = document.querySelector('meta[name="apple-mobile-web-app-title"]');
+              if (am && pwaMeta.shortName) am.setAttribute('content', pwaMeta.shortName);
+              var tm = document.querySelector('meta[name="theme-color"]');
+              if (tm && pwaMeta.themeColor) tm.setAttribute('content', pwaMeta.themeColor);
+              var ati = document.querySelector('link[rel="apple-touch-icon"]');
+              if (ati && pwaMeta.appleTouchIcon) ati.setAttribute('href', pwaMeta.appleTouchIcon);
+              var fav = document.querySelector('link[rel="icon"]');
+              if (fav && pwaMeta.icon192) fav.setAttribute('href', pwaMeta.icon192);
+              if (pwaMeta.swCached && pwaMeta.manifestPath) {
+                var mLink = document.createElement('link');
+                mLink.rel = 'manifest';
+                mLink.href = pwaMeta.manifestPath;
+                document.head.insertBefore(mLink, document.head.firstChild);
+                document.addEventListener('DOMContentLoaded', function () {
+                  var allM = document.querySelectorAll('link[rel="manifest"]');
+                  for (var i = 1; i < allM.length; i++) allM[i].remove();
+                });
+              }
+            }
           }
         } catch (e) {}
       })();

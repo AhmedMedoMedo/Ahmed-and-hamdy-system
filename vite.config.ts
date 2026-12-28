@@ -57,17 +57,20 @@ export default defineConfig(({ mode }) => {
                 'apple-touch-icon.png',
                 'pwa-192x192.png',
                 'pwa-512x512.png',
+                'tenant-sw.js',
               ],
               devOptions: { enabled: false },
               workbox: {
                 cacheId: 'hasaballah-pwa-v1',
+                importScripts: ['tenant-sw.js'],
                 maximumFileSizeToCacheInBytes: 6 * 1024 * 1024,
                 globPatterns: ['**/*.{js,css,html,ico,png,svg,woff2,ttf}'],
+                globIgnores: ['**/tenant-pwa/**'],
                 cleanupOutdatedCaches: true,
                 clientsClaim: true,
                 skipWaiting: true,
                 navigateFallback: 'index.html',
-                navigateFallbackDenylist: [/^\/api\//],
+                navigateFallbackDenylist: [/^\/api\//, /\/tenant-pwa\//],
                 runtimeCaching: [
                   {
                     urlPattern: /^https:\/\/fonts\.googleapis\.com\/.*/i,
@@ -140,17 +143,19 @@ export default defineConfig(({ mode }) => {
                 'pwa-192x192.png',
                 'pwa-512x512.png',
                 'pwa-maskable-512x512.png',
+                'tenant-sw.js',
               ],
               devOptions: { enabled: true },
               workbox: {
+                importScripts: ['tenant-sw.js'],
                 maximumFileSizeToCacheInBytes: 6 * 1024 * 1024,
                 globPatterns: ['**/*.{js,css,html,ico,png,svg,woff2,ttf}'],
-                globIgnores: ['**/hasaballah/**'],
+                globIgnores: ['**/hasaballah/**', '**/tenant-pwa/**'],
                 cleanupOutdatedCaches: true,
                 clientsClaim: true,
                 skipWaiting: true,
                 navigateFallback: 'index.html',
-                navigateFallbackDenylist: [/^\/api\//, /\/hasaballah(\/|$)/],
+                navigateFallbackDenylist: [/^\/api\//, /\/hasaballah(\/|$)/, /\/tenant-pwa\//],
                 runtimeCaching: [
                   {
                     urlPattern: /^https:\/\/fonts\.googleapis\.com\/.*/i,

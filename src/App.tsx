@@ -838,32 +838,30 @@ const AppGate: React.FC = () => {
 
     ensureDefaultDarkModeForTenant(isTenant || isStaticHasaballah);
 
-    if (isStaticHasaballah) {
-      applyDynamicManifest({ role, tenantData, iconSet: null });
-      return;
-    }
-
-    // Sync URL ?tenant= param only on the shared multi-tenant app
-    try {
-      const url = new URL(window.location.href);
-      if (isTenant && tenantData) {
-        const slug = buildTenantSlug(tenantData);
-        if (url.searchParams.get('tenant') !== slug) {
-          url.searchParams.set('tenant', slug);
-          url.searchParams.delete('app');
+    if (!isStaticHasaballah) {
+      // Sync URL ?tenant= param only on the shared multi-tenant app
+      try {
+        const url = new URL(window.location.href);
+        if (isTenant && tenantData) {
+          const slug = buildTenantSlug(tenantData);
+          if (url.searchParams.get('tenant') !== slug) {
+            url.searchParams.set('tenant', slug);
+            url.searchParams.delete('app');
+            window.history.replaceState(window.history.state, '', url.toString());
+          }
+        } else if (isAuthenticated && role === 'admin' && url.searchParams.has('tenant')) {
+          url.searchParams.delete('tenant');
           window.history.replaceState(window.history.state, '', url.toString());
         }
-      } else if (isAuthenticated && role === 'admin' && url.searchParams.has('tenant')) {
-        url.searchParams.delete('tenant');
-        window.history.replaceState(window.history.state, '', url.toString());
+      } catch {
+        // Ignore history API restrictions
       }
-    } catch {
-      // Ignore history API restrictions
     }
 
-    // Update page title & icons while keeping the static HTTP 200 manifest.json intact
+    // Apply branch name, apple-touch-icon, theme-color, and manifest immediately
     applyDynamicManifest({ role, tenantData, iconSet: null });
 
+    // Generate 1:1 padded PNG icons (192, 512, maskable 512, apple-touch 180) from branch's uploaded logo
     if (isTenant && tenantData?.logoUrl) {
       generatePWAIconSet(tenantData.logoUrl).then((iconSet) => {
         if (!cancelled && iconSet) {
