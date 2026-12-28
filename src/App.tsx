@@ -25,6 +25,7 @@ import {
   applyDynamicManifest,
   buildTenantSlug,
   ensureDefaultDarkModeForTenant,
+  isStaticHasaballahVariant,
 } from './utils/pwaManager';
 import { CheckCircle2 } from 'lucide-react';
 
@@ -833,10 +834,16 @@ const AppGate: React.FC = () => {
   useEffect(() => {
     let cancelled = false;
     const isTenant = role === 'tenant' && Boolean(tenantData);
+    const isStaticHasaballah = isStaticHasaballahVariant();
 
-    ensureDefaultDarkModeForTenant(isTenant);
+    ensureDefaultDarkModeForTenant(isTenant || isStaticHasaballah);
 
-    // Sync URL ?tenant= param so Chromium install prompt matches the sub-tenant's isolated start_url & id
+    if (isStaticHasaballah) {
+      applyDynamicManifest({ role, tenantData, iconSet: null });
+      return;
+    }
+
+    // Sync URL ?tenant= param only on the shared multi-tenant app
     try {
       const url = new URL(window.location.href);
       if (isTenant && tenantData) {
@@ -854,10 +861,9 @@ const AppGate: React.FC = () => {
       // Ignore history API restrictions
     }
 
-    // Apply immediately so title, theme, icons, and manifest are never stale
+    // Update page title & icons while keeping the static HTTP 200 manifest.json intact
     applyDynamicManifest({ role, tenantData, iconSet: null });
 
-    // For sub-tenants with custom logos, auto-crop to 1:1 with safe padding and generate real PNG icons
     if (isTenant && tenantData?.logoUrl) {
       generatePWAIconSet(tenantData.logoUrl).then((iconSet) => {
         if (!cancelled && iconSet) {

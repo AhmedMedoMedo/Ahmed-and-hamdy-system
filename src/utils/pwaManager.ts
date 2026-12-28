@@ -4,8 +4,6 @@ import type { PWAIconSet } from './iconProcessor';
 
 const MAIN_APP_ID = 'ahmed-and-hamdy';
 const MAIN_APP_NAME = 'Ahmed And Hamdy';
-const MAIN_APP_DESCRIPTION =
-  'نظام متكامل لإدارة الحسابات والمعاملات المالية والقيود مع العمل بدون إنترنت والمزامنة السحابية.';
 
 let activeManifestBlobUrl: string | null = null;
 let swInitialized = false;
@@ -109,19 +107,29 @@ export interface ApplyManifestOptions {
   iconSet?: PWAIconSet | null;
 }
 
+export function isStaticHasaballahVariant(): boolean {
+  return (
+    import.meta.env.VITE_APP_VARIANT === 'hasaballah' ||
+    (typeof document !== 'undefined' &&
+      document.documentElement.getAttribute('data-pwa-variant') === 'hasaballah')
+  );
+}
+
 export function applyDynamicManifest({ role, tenantData, iconSet }: ApplyManifestOptions): void {
   if (typeof window === 'undefined' || typeof document === 'undefined') return;
 
-  const baseHref = getBaseHref();
+  // For the dedicated static Hasaballah sub-app, preserve its static HTTP 200 manifest & PNG icons untouched
+  if (isStaticHasaballahVariant()) {
+    const title = tenantData?.name?.trim() || 'حسب الله - إدارة الحسابات';
+    document.title = title;
+    const appleTitleMeta = document.querySelector('meta[name="apple-mobile-web-app-title"]');
+    if (appleTitleMeta) {
+      appleTitleMeta.setAttribute('content', getShortName(tenantData?.name?.trim() || 'حسب الله'));
+    }
+    return;
+  }
+
   const isTenant = role === 'tenant' && Boolean(tenantData);
-  const urlSlug = getUrlTenantSlug();
-
-  const instanceSlug = isTenant
-    ? buildTenantSlug(tenantData)
-    : urlSlug || MAIN_APP_ID;
-
-  const isSubInstance = isTenant || Boolean(urlSlug);
-
   const appName = isTenant && tenantData?.name?.trim()
     ? tenantData.name.trim()
     : MAIN_APP_NAME;
@@ -130,26 +138,11 @@ export function applyDynamicManifest({ role, tenantData, iconSet }: ApplyManifes
     ? getShortName(tenantData.name)
     : 'Ahmed&Hamdy';
 
-  const startUrl = isSubInstance
-    ? `${baseHref}?tenant=${encodeURIComponent(instanceSlug)}`
-    : baseHref;
-
-  const manifestId = isSubInstance
-    ? `${baseHref}?tenant=${encodeURIComponent(instanceSlug)}`
-    : `${baseHref}?app=${MAIN_APP_ID}`;
-
   const default192 = resolveAssetUrl('pwa-192x192.png');
-  const default512 = resolveAssetUrl('pwa-512x512.png');
-  const defaultMaskable512 = resolveAssetUrl('pwa-maskable-512x512.png');
   const defaultAppleTouch = resolveAssetUrl('apple-touch-icon.png');
 
   const resolvedIcon192 = iconSet?.icon192 || (isTenant && tenantData?.logoUrl ? resolveAssetUrl(tenantData.logoUrl) : default192);
-  const resolvedIcon512 = iconSet?.icon512 || (isTenant && tenantData?.logoUrl ? resolveAssetUrl(tenantData.logoUrl) : default512);
-  const resolvedMaskable512 = iconSet?.maskable512 || (isTenant && tenantData?.logoUrl ? resolvedIcon512 : defaultMaskable512);
   const resolvedAppleTouch = iconSet?.appleTouchIcon || (isTenant && tenantData?.logoUrl ? resolvedIcon192 : defaultAppleTouch);
-
-  const hasProcessedPng = Boolean(iconSet) || !(isTenant && tenantData?.logoUrl);
-  const iconType = hasProcessedPng ? 'image/png' : undefined;
 
   document.title = appName;
 
@@ -174,72 +167,22 @@ export function applyDynamicManifest({ role, tenantData, iconSet }: ApplyManifes
     faviconLink.href = resolvedIcon192;
   }
 
-  const dynamicManifest = {
-    id: manifestId,
-    name: isTenant ? `${appName} - إدارة الحسابات` : `${MAIN_APP_NAME} - إدارة الحسابات`,
-    short_name: shortName,
-    description: MAIN_APP_DESCRIPTION,
-    display: 'standalone',
-    orientation: 'portrait',
-    start_url: startUrl,
-    scope: baseHref,
-    theme_color: '#0f172a',
-    background_color: '#0f172a',
-    dir: 'rtl',
-    lang: 'ar',
-    icons: [
-      {
-        src: resolvedIcon192,
-        sizes: '192x192',
-        ...(iconType ? { type: iconType } : {}),
-        purpose: 'any',
-      },
-      {
-        src: resolvedIcon512,
-        sizes: '512x512',
-        ...(iconType ? { type: iconType } : {}),
-        purpose: 'any',
-      },
-      {
-        src: resolvedMaskable512,
-        sizes: '512x512',
-        ...(iconType ? { type: iconType } : {}),
-        purpose: 'maskable',
-      },
-    ],
-  };
-
-  try {
-    const manifestJson = JSON.stringify(dynamicManifest);
-    const blob = new Blob([manifestJson], { type: 'application/manifest+json' });
-    const nextBlobUrl = URL.createObjectURL(blob);
-
-    const existingLinks = Array.from(document.querySelectorAll('link[rel="manifest"]')) as HTMLLinkElement[];
-    let manifestLink = existingLinks[0] || null;
-    if (!manifestLink) {
-      manifestLink = document.createElement('link');
-      manifestLink.rel = 'manifest';
-      document.head.appendChild(manifestLink);
-    } else if (existingLinks.length > 1) {
-      existingLinks.slice(1).forEach((dup) => dup.remove());
+  // Always keep <link rel="manifest"> pointing to the real static HTTP 200 manifest.json
+  // instead of replacing it with a blob: URL (blob URLs break Android Chrome WebAPK minting).
+  const existingLinks = Array.from(document.querySelectorAll('link[rel="manifest"]')) as HTMLLinkElement[];
+  if (existingLinks.length > 1) {
+    existingLinks.slice(1).forEach((dup) => dup.remove());
+  }
+  if (existingLinks[0] && existingLinks[0].getAttribute('href')?.startsWith('blob:')) {
+    existingLinks[0].setAttribute('href', './manifest.json');
+    if (activeManifestBlobUrl) {
+      try {
+        URL.revokeObjectURL(activeManifestBlobUrl);
+      } catch {
+        // Ignore revoke errors
+      }
+      activeManifestBlobUrl = null;
     }
-
-    manifestLink.setAttribute('href', nextBlobUrl);
-
-    // Revoke only the superseded blob URL so the active manifest stays valid for install prompts
-    const previousUrl = activeManifestBlobUrl;
-    activeManifestBlobUrl = nextBlobUrl;
-    if (previousUrl && previousUrl !== nextBlobUrl) {
-      window.setTimeout(() => {
-        try {
-          URL.revokeObjectURL(previousUrl);
-        } catch {
-          // Ignore revoke errors
-        }
-      }, 2000);
-    }
-  } catch {
-    // Keep existing manifest link if Blob creation is unavailable
   }
 }
 
