@@ -11,6 +11,7 @@ import {
   formatMonthName 
 } from '../utils/formatters';
 import { ConfirmModal } from './ConfirmModal';
+import { ModalPortal } from './ModalPortal';
 import { 
   HandCoins, 
   Search, 
@@ -32,6 +33,7 @@ interface PaymentsViewProps {
   initialOpenCreate?: boolean;
   initialMerchantId?: string | null;
   initialEditingPayment?: Payment | null;
+  modalOnly?: boolean;
   onClearInitialCreate?: () => void;
   onPrintPayment?: (payment: Payment) => void;
   onSelectMerchant?: (merchantId: string) => void;
@@ -41,6 +43,7 @@ export const PaymentsView: React.FC<PaymentsViewProps> = ({
   initialOpenCreate = false,
   initialMerchantId = null,
   initialEditingPayment = null,
+  modalOnly = false,
   onClearInitialCreate,
   onPrintPayment,
   onSelectMerchant,
@@ -59,8 +62,8 @@ export const PaymentsView: React.FC<PaymentsViewProps> = ({
 
   const [searchTerm, setSearchTerm] = useState('');
   const [filterMonthMode, setFilterMonthMode] = useState<'current' | 'all'>('current');
-  const [isFormOpen, setIsFormOpen] = useState(initialOpenCreate);
-  const [editingPayment, setEditingPayment] = useState<Payment | null>(null);
+  const [isFormOpen, setIsFormOpen] = useState(initialOpenCreate || Boolean(initialEditingPayment));
+  const [editingPayment, setEditingPayment] = useState<Payment | null>(initialEditingPayment || null);
 
   // Form State
   const [merchantId, setMerchantId] = useState(initialMerchantId || '');
@@ -327,8 +330,9 @@ export const PaymentsView: React.FC<PaymentsViewProps> = ({
   }, [payments, selectedMonth, filterMonthMode, searchTerm]);
 
   return (
-    <div className="space-y-3.5 pb-24">
-      
+    <div className={modalOnly ? '' : 'space-y-3.5 pb-24'}>
+      {!modalOnly && (
+        <>
       {/* Top Header */}
       <div className="flex items-center justify-between gap-2 pt-1">
         <div>
@@ -510,10 +514,13 @@ export const PaymentsView: React.FC<PaymentsViewProps> = ({
           </div>
         )}
       </div>
+        </>
+      )}
 
       {/* Receive Payment Modal */}
       {isFormOpen && (
-        <div className="fixed inset-0 z-50 flex items-end sm:items-center justify-center p-0 sm:p-4 bg-slate-900/60 backdrop-blur-xs">
+        <ModalPortal>
+        <div className="fixed inset-0 z-[90] flex items-end sm:items-center justify-center p-0 sm:p-4 bg-slate-900/60 backdrop-blur-xs">
           <div className="bg-white dark:bg-slate-900 rounded-t-3xl sm:rounded-3xl max-w-md w-full p-4 sm:p-5 shadow-2xl border border-slate-200 dark:border-slate-800 text-slate-900 dark:text-white max-h-[90vh] overflow-y-auto">
             <div className="flex items-center justify-between pb-2.5 border-b border-slate-100 dark:border-slate-800 mb-3">
               <h3 className="font-bold text-base text-slate-900 dark:text-white flex items-center gap-2">
@@ -804,6 +811,7 @@ export const PaymentsView: React.FC<PaymentsViewProps> = ({
             </form>
           </div>
         </div>
+        </ModalPortal>
       )}
 
       {/* Delete Confirmation Modal */}

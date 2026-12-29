@@ -1,5 +1,6 @@
 import React, { useState } from 'react';
 import { useApp } from '../context/AppContext';
+import { ModalPortal } from './ModalPortal';
 import type { Expense, ExpenseCategory, PaymentMethod } from '../types';
 import { getTodayDateString } from '../utils/formatters';
 import { 
@@ -91,7 +92,8 @@ export const ExpenseModal: React.FC<ExpenseModalProps> = ({ initialExpense, onCl
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-end sm:items-center justify-center p-3 sm:p-4 bg-slate-900/60 backdrop-blur-xs">
+    <ModalPortal>
+    <div className="fixed inset-0 z-[90] flex items-end sm:items-center justify-center p-3 sm:p-4 bg-slate-900/60 backdrop-blur-xs">
       <div className="bg-white dark:bg-slate-900 rounded-3xl max-w-md w-full p-4 sm:p-5 shadow-2xl border border-slate-200 dark:border-slate-800 max-h-[92vh] overflow-y-auto">
         
         {/* Header */}
@@ -271,5 +273,6 @@ export const ExpenseModal: React.FC<ExpenseModalProps> = ({ initialExpense, onCl
 
       </div>
     </div>
+    </ModalPortal>
   );
 };

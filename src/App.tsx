@@ -79,30 +79,44 @@ const MainLayout: React.FC = () => {
   const [editingPaymentForView, setEditingPaymentForView] = useState<Payment | null>(null);
   const [paymentMerchantId, setPaymentMerchantId] = useState<string | null>(null);
 
-  // Quick action from dashboard or merchants
+  // Direct portal modals triggered from other tabs (no unintended activeTab switch)
+  const [quickPaymentOpen, setQuickPaymentOpen] = useState(false);
+  const [quickInvoiceOpen, setQuickInvoiceOpen] = useState(false);
+
+  // Quick action from dashboard, debts, products, or merchants
   const handleOpenNewInvoice = (merchantId?: string, product?: Product) => {
     setInvoiceMerchantId(merchantId || null);
     setInvoicePreselectedProduct(product || null);
     setEditingInvoiceForView(null);
-    setAutoOpenInvoice(true);
-    setActiveTab('invoices');
+    if (activeTab === 'invoices') {
+      setAutoOpenInvoice(true);
+    } else {
+      setQuickInvoiceOpen(true);
+    }
   };
 
   const handleEditInvoice = (invoice: Invoice) => {
     setEditingInvoiceForView(invoice);
-    setActiveTab('invoices');
+    if (activeTab !== 'invoices') {
+      setQuickInvoiceOpen(true);
+    }
   };
 
   const handleOpenNewPayment = (merchantId?: string) => {
     setPaymentMerchantId(merchantId || null);
     setEditingPaymentForView(null);
-    setAutoOpenPayment(true);
-    setActiveTab('payments');
+    if (activeTab === 'payments') {
+      setAutoOpenPayment(true);
+    } else {
+      setQuickPaymentOpen(true);
+    }
   };
 
   const handleEditPayment = (payment: Payment) => {
     setEditingPaymentForView(payment);
-    setActiveTab('payments');
+    if (activeTab !== 'payments') {
+      setQuickPaymentOpen(true);
+    }
   };
 
   const handleSelectMerchant = (merchantId: string) => {
@@ -113,6 +127,7 @@ const MainLayout: React.FC = () => {
   // Horizontal Swipe Navigation Track (zero re-renders during drag via rAF + direct ref)
   const mainContentRef = useRef<HTMLElement>(null);
   const trackRef = useRef<HTMLDivElement>(null);
+  const activePaneRef = useRef<HTMLDivElement>(null);
   const rafIdRef = useRef<number | null>(null);
   const pendingDragDxRef = useRef<number>(0);
   const settleTimerRef = useRef<number | null>(null);
@@ -220,9 +235,40 @@ const MainLayout: React.FC = () => {
     }
   }, [activeTab, slideDirection]);
 
+  // Clear enter animation classes (and release will-change: transform) once slide transition finishes
+  useEffect(() => {
+    const paneEl = activePaneRef.current;
+    if (!paneEl) return;
+    if (!paneEl.classList.contains('tab-slide-next') && !paneEl.classList.contains('tab-slide-prev')) {
+      return;
+    }
+
+    let cleaned = false;
+    const clearSlideClasses = () => {
+      if (cleaned) return;
+      cleaned = true;
+      paneEl.classList.remove('tab-slide-next', 'tab-slide-prev');
+    };
+
+    const onAnimEnd = (ev: AnimationEvent) => {
+      if (ev.target === paneEl) {
+        clearSlideClasses();
+      }
+    };
+    paneEl.addEventListener('animationend', onAnimEnd);
+    const timer = window.setTimeout(clearSlideClasses, 210);
+
+    return () => {
+      paneEl.removeEventListener('animationend', onAnimEnd);
+      window.clearTimeout(timer);
+    };
+  }, [activeTab, slideDirection]);
+
   const hasAppLevelModal = Boolean(
     isLocked ||
       isSettingsOpen ||
+      quickPaymentOpen ||
+      quickInvoiceOpen ||
       printableInvoice ||
       printablePayment ||
       printableOrder ||
@@ -234,6 +280,33 @@ const MainLayout: React.FC = () => {
     const mainEl = mainContentRef.current;
     if (!mainEl) return;
 
+    // Immediately cancel any active swipe and skip attaching touch listeners while an app-level modal is open
+    if (hasAppLevelModal) {
+      if (rafIdRef.current !== null) {
+        window.cancelAnimationFrame(rafIdRef.current);
+        rafIdRef.current = null;
+      }
+      if (settleTimerRef.current !== null) {
+        window.clearTimeout(settleTimerRef.current);
+        settleTimerRef.current = null;
+      }
+      if (transitionEndCleanupRef.current) {
+        transitionEndCleanupRef.current();
+        transitionEndCleanupRef.current = null;
+      }
+      isCommittingRef.current = false;
+      pendingCommitTabRef.current = null;
+      touchSwipeRef.current.valid = false;
+      touchSwipeRef.current.lockedAxis = 'none';
+      const trackEl = trackRef.current;
+      if (trackEl) {
+        trackEl.style.transition = 'none';
+        trackEl.style.transform = '';
+        trackEl.classList.remove('is-sliding');
+      }
+      return;
+    }
+
     const isEditableElement = (el: Element | null): boolean => {
       if (!el) return false;
       const tag = el.tagName;
@@ -243,7 +316,10 @@ const MainLayout: React.FC = () => {
 
     const hasOpenOverlay = (): boolean => {
       if (hasAppLevelModal) return true;
-      return Boolean(document.querySelector('[role="dialog"], [aria-modal="true"], .fixed.inset-0'));
+      if (document.documentElement.dataset.modalOpen === 'true') return true;
+      return Boolean(
+        document.querySelector('[data-modal-portal="true"], [role="dialog"], [aria-modal="true"], .fixed.inset-0')
+      );
     };
 
     const isInsideInteractiveOrHorizontalScroller = (target: EventTarget | null): boolean => {
@@ -730,7 +806,7 @@ const MainLayout: React.FC = () => {
         
         {/* Toast Notification Banner */}
         {toastMessage && (
-          <div className="fixed top-14 left-0 right-0 z-50 flex justify-center px-4 pointer-events-none animate-in fade-in slide-in-from-top-2 duration-200">
+          <div className="fixed top-14 left-0 right-0 z-[130] flex justify-center px-4 pointer-events-none animate-in fade-in slide-in-from-top-2 duration-200">
             <div className="bg-slate-900/95 dark:bg-slate-800/95 text-white px-4 py-2 rounded-2xl text-xs font-bold shadow-xl border border-slate-800 dark:border-slate-700 flex items-center gap-2 max-w-sm pointer-events-auto backdrop-blur-xs font-mono-num">
               <CheckCircle2 className="w-4 h-4 text-emerald-400 shrink-0" />
               <span>{toastMessage}</span>
@@ -762,6 +838,7 @@ const MainLayout: React.FC = () => {
 
             <div
               key={activeTab}
+              ref={activePaneRef}
               className={`tab-pane min-w-full max-w-full box-border px-3 pt-3 pb-8 ${
                 slideDirection === 'next'
                   ? 'tab-slide-next'
@@ -784,6 +861,48 @@ const MainLayout: React.FC = () => {
             )}
           </div>
         </main>
+
+        {/* Quick Payment Modal Portal (opens directly over current tab) */}
+        {quickPaymentOpen && (
+          <PaymentsView
+            modalOnly
+            initialOpenCreate={!editingPaymentForView}
+            initialEditingPayment={editingPaymentForView}
+            initialMerchantId={paymentMerchantId}
+            onClearInitialCreate={() => {
+              setQuickPaymentOpen(false);
+              setEditingPaymentForView(null);
+              setPaymentMerchantId(null);
+            }}
+            onPrintPayment={(pay) => {
+              setPrintableBalanceContext(null);
+              setPrintablePayment(pay);
+            }}
+            onSelectMerchant={handleSelectMerchant}
+          />
+        )}
+
+        {/* Quick Invoice Modal Portal (opens directly over current tab) */}
+        {quickInvoiceOpen && (
+          <InvoicesView
+            modalOnly
+            initialOpenCreate={!editingInvoiceForView}
+            initialEditingInvoice={editingInvoiceForView}
+            initialMerchantId={invoiceMerchantId}
+            initialProduct={invoicePreselectedProduct}
+            onClearInitialCreate={() => {
+              setQuickInvoiceOpen(false);
+              setEditingInvoiceForView(null);
+              setInvoiceMerchantId(null);
+              setInvoicePreselectedProduct(null);
+            }}
+            onPrintInvoice={(inv) => {
+              setPrintableBalanceContext(null);
+              setPrintableInvoice(inv);
+            }}
+            onSelectMerchant={handleSelectMerchant}
+          />
+        )}
 
         {/* Settings Modal */}
         {isSettingsOpen && (

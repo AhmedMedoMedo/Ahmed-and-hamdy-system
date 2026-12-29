@@ -10,6 +10,7 @@ import {
   getMonthKeyFromDate 
 } from '../utils/formatters';
 import { ConfirmModal } from './ConfirmModal';
+import { ModalPortal } from './ModalPortal';
 import { 
   Truck, 
   Search, 
@@ -892,7 +893,8 @@ export const WorkOrdersView: React.FC<WorkOrdersViewProps> = ({
 
       {/* Create / Edit Work Order Modal */}
       {isFormOpen && (
-        <div className="fixed inset-0 z-50 flex items-end sm:items-center justify-center p-0 sm:p-4 bg-slate-900/60 backdrop-blur-xs">
+        <ModalPortal>
+        <div className="fixed inset-0 z-[90] flex items-end sm:items-center justify-center p-0 sm:p-4 bg-slate-900/60 backdrop-blur-xs">
           <div className="bg-white dark:bg-slate-900 rounded-t-3xl sm:rounded-3xl max-w-lg w-full p-4 sm:p-5 shadow-2xl border border-slate-200 dark:border-slate-800 text-slate-900 dark:text-white flex flex-col max-h-[85vh] sm:max-h-[90vh] overflow-hidden">
             
             <div className="flex items-center justify-between pb-2.5 border-b border-slate-100 dark:border-slate-800 mb-2 shrink-0">
@@ -1297,11 +1299,13 @@ export const WorkOrdersView: React.FC<WorkOrdersViewProps> = ({
 
           </div>
         </div>
+        </ModalPortal>
       )}
 
       {/* Delivery Confirmation & Partial Batch Modal */}
       {deliveryModalOrder && (
-        <div className="fixed inset-0 z-50 flex items-end sm:items-center justify-center p-0 sm:p-4 bg-slate-900/60 backdrop-blur-xs">
+        <ModalPortal>
+        <div className="fixed inset-0 z-[90] flex items-end sm:items-center justify-center p-0 sm:p-4 bg-slate-900/60 backdrop-blur-xs">
           <div className="bg-white dark:bg-slate-900 rounded-t-3xl sm:rounded-3xl max-w-lg w-full p-4 sm:p-5 shadow-2xl border border-slate-200 dark:border-slate-800 text-slate-900 dark:text-white flex flex-col max-h-[85vh] sm:max-h-[90vh] overflow-hidden">
             
             <div className="flex items-start justify-between gap-2 pb-2.5 border-b border-slate-100 dark:border-slate-800 mb-2 shrink-0">
@@ -1671,6 +1675,7 @@ export const WorkOrdersView: React.FC<WorkOrdersViewProps> = ({
 
           </div>
         </div>
+        </ModalPortal>
       )}
 
       {/* Delete Confirmation Modal */}

@@ -3,6 +3,7 @@ import { useApp } from '../context/AppContext';
 import type { Merchant, Invoice, Payment, MerchantStatementPrintData, PrintBalanceContext } from '../types';
 import { formatCurrency, formatDateArabic, getTimeAgoArabic, getTodayDateString, getMonthKeyFromDate, formatMonthName } from '../utils/formatters';
 import { ConfirmModal } from './ConfirmModal';
+import { ModalPortal } from './ModalPortal';
 import { 
   Users, 
   Search, 
@@ -1420,7 +1421,8 @@ export const MerchantsView: React.FC<MerchantsViewProps> = ({
 
       {/* Add / Edit Merchant Modal */}
       {isFormOpen && (
-        <div className="fixed inset-0 z-50 flex items-end sm:items-center justify-center p-0 sm:p-4 bg-slate-900/60 backdrop-blur-xs">
+        <ModalPortal>
+        <div className="fixed inset-0 z-[90] flex items-end sm:items-center justify-center p-0 sm:p-4 bg-slate-900/60 backdrop-blur-xs">
           <div className="bg-white dark:bg-slate-900 rounded-t-3xl sm:rounded-3xl max-w-md w-full p-5 shadow-2xl border border-slate-200 dark:border-slate-800 text-slate-900 dark:text-white max-h-[90vh] overflow-y-auto">
             <div className="flex items-center justify-between pb-3 border-b border-slate-100 dark:border-slate-800 mb-3">
               <h3 className="font-bold text-base text-slate-900 dark:text-white flex items-center gap-2">
@@ -1497,11 +1499,13 @@ export const MerchantsView: React.FC<MerchantsViewProps> = ({
             </form>
           </div>
         </div>
+        </ModalPortal>
       )}
 
       {/* Detailed Merchant Statement Modal */}
       {activeMerchant && (
-        <div className="fixed inset-0 z-50 flex items-end sm:items-center justify-center p-0 sm:p-4 bg-slate-900/60 backdrop-blur-xs">
+        <ModalPortal>
+        <div className="fixed inset-0 z-[80] flex items-end sm:items-center justify-center p-0 sm:p-4 bg-slate-900/60 backdrop-blur-xs">
           <div className="bg-white dark:bg-slate-900 rounded-t-3xl sm:rounded-3xl max-w-xl w-full p-4 shadow-2xl border border-slate-200 dark:border-slate-800 text-slate-900 dark:text-white max-h-[92vh] flex flex-col justify-between overflow-hidden">
             
             {/* Header */}
@@ -1959,11 +1963,13 @@ export const MerchantsView: React.FC<MerchantsViewProps> = ({
 
           </div>
         </div>
+        </ModalPortal>
       )}
 
       {/* Increase Debt Modal */}
       {isDebtModalOpen && selectedMerchantForDebt && (
-        <div className="fixed inset-0 z-50 flex items-end sm:items-center justify-center p-0 sm:p-4 bg-slate-900/60 backdrop-blur-xs">
+        <ModalPortal>
+        <div className="fixed inset-0 z-[90] flex items-end sm:items-center justify-center p-0 sm:p-4 bg-slate-900/60 backdrop-blur-xs">
           <div className="bg-white dark:bg-slate-900 rounded-t-3xl sm:rounded-3xl max-w-md w-full p-4 sm:p-5 shadow-2xl border border-slate-200 dark:border-slate-800 text-slate-900 dark:text-white max-h-[90vh] flex flex-col overflow-hidden">
             {/* Header */}
             <div className="flex items-center justify-between pb-3 border-b border-slate-100 dark:border-slate-800 mb-3 shrink-0">
@@ -2082,6 +2088,7 @@ export const MerchantsView: React.FC<MerchantsViewProps> = ({
             </form>
           </div>
         </div>
+        </ModalPortal>
       )}
 
       {/* Confirmation Modal */}

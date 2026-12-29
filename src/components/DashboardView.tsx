@@ -14,6 +14,7 @@ import {
 } from '../utils/formatters';
 import { ConfirmModal } from './ConfirmModal';
 import { ExpenseModal } from './ExpenseModal';
+import { ModalPortal } from './ModalPortal';
 import { 
   HandCoins, 
   Clock, 
@@ -1346,7 +1347,8 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
 
       {/* --- MODAL: OPERATION DETAIL & QUICK ACTIONS --- */}
       {selectedOperation && (
-        <div className="fixed inset-0 z-50 flex items-end sm:items-center justify-center p-3 sm:p-4 bg-slate-900/60 backdrop-blur-xs">
+        <ModalPortal>
+        <div className="fixed inset-0 z-[90] flex items-end sm:items-center justify-center p-3 sm:p-4 bg-slate-900/60 backdrop-blur-xs">
           <div className="bg-white dark:bg-slate-900 rounded-3xl max-w-sm w-full p-4 sm:p-5 shadow-2xl border border-slate-200 dark:border-slate-800 text-xs space-y-3 animate-in slide-in-from-bottom duration-200">
             
             <div className="flex items-center justify-between pb-2 border-b border-slate-100 dark:border-slate-800">
@@ -1695,6 +1697,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
 
           </div>
         </div>
+        </ModalPortal>
       )}
 
       {/* Confirmation Modal for Deleting Operations */}
@@ -1721,7 +1724,8 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
 
       {/* Modal for General Cash Deposit */}
       {isDepositModalOpen && (
-        <div className="fixed inset-0 z-50 flex items-end sm:items-center justify-center p-0 sm:p-4 bg-slate-900/60 backdrop-blur-xs animate-in fade-in duration-150">
+        <ModalPortal>
+        <div className="fixed inset-0 z-[90] flex items-end sm:items-center justify-center p-0 sm:p-4 bg-slate-900/60 backdrop-blur-xs animate-in fade-in duration-150">
           <div className="bg-white dark:bg-slate-900 rounded-t-3xl sm:rounded-3xl max-w-md w-full p-4 sm:p-5 shadow-2xl border border-slate-200 dark:border-slate-800 text-slate-900 dark:text-white max-h-[90vh] flex flex-col overflow-hidden animate-in slide-in-from-bottom duration-200">
             {/* Header */}
             <div className="flex items-center justify-between pb-3 border-b border-slate-100 dark:border-slate-800 mb-3 shrink-0">
@@ -1793,15 +1797,17 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
             </form>
           </div>
         </div>
+        </ModalPortal>
       )}
 
       {/* Modal for Monthly Discounts Details */}
       {showDiscountsModal && (
+        <ModalPortal>
         <div
           onClick={(e) => {
             if (e.target === e.currentTarget) setShowDiscountsModal(false);
           }}
-          className="fixed inset-0 bg-black/70 backdrop-blur-sm z-50 flex items-center justify-center p-4 animate-in fade-in duration-150"
+          className="fixed inset-0 bg-black/70 backdrop-blur-sm z-[90] flex items-center justify-center p-4 animate-in fade-in duration-150"
         >
           <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl w-full max-w-md max-h-[80vh] flex flex-col shadow-2xl overflow-hidden text-slate-900 dark:text-white">
             {/* Header */}
@@ -1929,6 +1935,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
             </div>
           </div>
         </div>
+        </ModalPortal>
       )}
 
     </div>

@@ -3,6 +3,7 @@ import { useApp } from '../context/AppContext';
 import type { Product } from '../types';
 import { formatCurrency } from '../utils/formatters';
 import { ConfirmModal } from './ConfirmModal';
+import { ModalPortal } from './ModalPortal';
 import { 
   Package, 
   Search, 
@@ -249,7 +250,8 @@ export const ProductsView: React.FC<ProductsViewProps> = ({ onSellProduct }) => 
 
       {/* Add / Edit Product Modal */}
       {isFormOpen && (
-        <div className="fixed inset-0 z-50 flex items-end sm:items-center justify-center p-0 sm:p-4 bg-slate-900/60 backdrop-blur-xs">
+        <ModalPortal>
+        <div className="fixed inset-0 z-[90] flex items-end sm:items-center justify-center p-0 sm:p-4 bg-slate-900/60 backdrop-blur-xs">
           <div className="bg-white dark:bg-slate-900 rounded-t-3xl sm:rounded-3xl max-w-md w-full p-5 shadow-2xl border border-slate-200 dark:border-slate-800 text-slate-900 dark:text-white max-h-[90vh] overflow-y-auto">
             <div className="flex items-center justify-between pb-3 border-b border-slate-100 dark:border-slate-800 mb-3">
               <h3 className="font-bold text-base text-slate-900 dark:text-white flex items-center gap-2">
@@ -351,6 +353,7 @@ export const ProductsView: React.FC<ProductsViewProps> = ({ onSellProduct }) => 
             </form>
           </div>
         </div>
+        </ModalPortal>
       )}
 
       {/* Delete Confirmation Modal */}

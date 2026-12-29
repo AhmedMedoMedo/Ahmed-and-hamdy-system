@@ -11,6 +11,7 @@ import {
   formatMonthName 
 } from '../utils/formatters';
 import { ConfirmModal } from './ConfirmModal';
+import { ModalPortal } from './ModalPortal';
 import { SearchableSelect } from './SearchableSelect';
 import { 
   FileText, 
@@ -34,6 +35,7 @@ interface InvoicesViewProps {
   initialMerchantId?: string | null;
   initialProduct?: Product | null;
   initialEditingInvoice?: Invoice | null;
+  modalOnly?: boolean;
   onClearInitialCreate?: () => void;
   onPrintInvoice?: (invoice: Invoice) => void;
   onSelectMerchant?: (merchantId: string) => void;
@@ -44,6 +46,7 @@ export const InvoicesView: React.FC<InvoicesViewProps> = ({
   initialMerchantId = null,
   initialProduct = null,
   initialEditingInvoice = null,
+  modalOnly = false,
   onClearInitialCreate,
   onPrintInvoice,
   onSelectMerchant,
@@ -344,8 +347,9 @@ export const InvoicesView: React.FC<InvoicesViewProps> = ({
   }, [invoices, selectedMonth, filterMonthMode, searchTerm]);
 
   return (
-    <div className="space-y-3.5 pb-24">
-      
+    <div className={modalOnly ? '' : 'space-y-3.5 pb-24'}>
+      {!modalOnly && (
+        <>
       {/* Top Header */}
       <div className="flex items-center justify-between gap-2 pt-1">
         <div>
@@ -575,10 +579,13 @@ export const InvoicesView: React.FC<InvoicesViewProps> = ({
           </div>
         )}
       </div>
+        </>
+      )}
 
       {/* Create / Edit Invoice Modal (Bottom Sheet on Mobile) */}
       {isFormOpen && (
-        <div className="fixed inset-0 z-50 flex items-end sm:items-center justify-center p-0 sm:p-4 bg-slate-900/60 backdrop-blur-xs">
+        <ModalPortal>
+        <div className="fixed inset-0 z-[90] flex items-end sm:items-center justify-center p-0 sm:p-4 bg-slate-900/60 backdrop-blur-xs">
           <div className="bg-white dark:bg-slate-900 rounded-t-3xl sm:rounded-3xl max-w-lg w-full p-4 sm:p-5 shadow-2xl border border-slate-200 dark:border-slate-800 text-slate-900 dark:text-white flex flex-col max-h-[90vh] overflow-hidden">
             
             {/* Header */}
@@ -1002,6 +1009,7 @@ export const InvoicesView: React.FC<InvoicesViewProps> = ({
 
           </div>
         </div>
+        </ModalPortal>
       )}
 
       {/* Delete Confirmation Modal */}

@@ -1,6 +1,7 @@
 import React, { useState, useMemo } from 'react';
 import { useApp } from '../context/AppContext';
 import { formatCurrency } from '../utils/formatters';
+import { ModalPortal } from './ModalPortal';
 import { 
   AlertCircle, 
   Search, 
@@ -309,7 +310,8 @@ export const MerchantDebtsView: React.FC<MerchantDebtsViewProps> = ({
 
       {/* WhatsApp Claim Confirmation Modal */}
       {claimMerchant && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-4 bg-slate-900/60 backdrop-blur-xs">
+        <ModalPortal>
+        <div className="fixed inset-0 z-[90] flex items-center justify-center p-3 sm:p-4 bg-slate-900/60 backdrop-blur-xs">
           <div className="bg-white dark:bg-slate-900 rounded-3xl max-w-sm w-full p-5 shadow-2xl border border-slate-200 dark:border-slate-800 space-y-4">
             <div className="flex items-center justify-between pb-2 border-b border-slate-100 dark:border-slate-800">
               <div className="flex items-center gap-2">
@@ -357,6 +359,7 @@ export const MerchantDebtsView: React.FC<MerchantDebtsViewProps> = ({
             </div>
           </div>
         </div>
+        </ModalPortal>
       )}
 
     </div>

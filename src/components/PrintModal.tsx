@@ -803,7 +803,7 @@ export const PrintModal: React.FC<PrintModalProps> = ({
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-2 sm:p-4 bg-slate-900/60 backdrop-blur-xs print:p-0 print:bg-white print:static">
+    <div className="fixed inset-0 z-[100] flex items-center justify-center p-2 sm:p-4 bg-slate-900/60 backdrop-blur-xs print:p-0 print:bg-white print:static">
       <div className="bg-white dark:bg-slate-900 rounded-3xl max-w-2xl w-full p-3 sm:p-5 shadow-2xl border border-slate-200 dark:border-slate-800 max-h-[96vh] flex flex-col justify-between overflow-hidden print:max-h-none print:shadow-none print:border-none print:rounded-none print:w-full print:p-0">
         
         {/* Top Control Bar (Hidden when printing) */}
@@ -1739,7 +1739,7 @@ export const PrintModal: React.FC<PrintModalProps> = ({
       {/* USER REQUESTED: WHATSAPP SCREENSHOT & RECIPIENT PERSON MODAL */}
       {/* ========================================================= */}
       {isShareModalOpen && (
-        <div className="fixed inset-0 z-60 flex items-center justify-center p-3 sm:p-4 bg-black/75 backdrop-blur-sm animate-in fade-in duration-150">
+        <div className="fixed inset-0 z-[110] flex items-center justify-center p-3 sm:p-4 bg-black/75 backdrop-blur-sm animate-in fade-in duration-150">
           <div className="bg-white dark:bg-slate-900 rounded-3xl max-w-lg w-full p-4 sm:p-5 shadow-2xl border border-slate-200 dark:border-slate-800 max-h-[92vh] flex flex-col justify-between overflow-hidden">
             
             {/* Header */}
