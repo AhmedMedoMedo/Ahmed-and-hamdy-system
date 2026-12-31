@@ -29,6 +29,19 @@
       },
       "required": ["name", "price", "createdAt", "updatedAt"]
     },
+    "MerchantProductPrice": {
+      "title": "MerchantProductPrice",
+      "description": "Last saved selling price for a specific merchant and product pair",
+      "type": "object",
+      "properties": {
+        "merchantId": { "type": "string", "maxLength": 128 },
+        "productId": { "type": "string", "maxLength": 128 },
+        "price": { "type": "number" },
+        "source": { "type": "string", "enum": ["invoice", "order"] },
+        "updatedAt": { "type": "string" }
+      },
+      "required": ["merchantId", "productId", "price", "updatedAt"]
+    },
     "Invoice": {
       "title": "Invoice",
       "description": "Sales invoice registered under a merchant's name",
@@ -218,6 +231,10 @@
       "schema": "SecurityConfig",
       "description": "Isolated configuration and security settings for a SaaS tenant"
     },
+    "/tenants/{tenantId}/merchant_prices/{priceId}": {
+      "schema": "MerchantProductPrice",
+      "description": "Isolated last selling prices per merchant and product for a SaaS tenant"
+    },
     "/users/{userId}/merchants/{merchantId}": {
       "schema": "Merchant",
       "description": "Merchants managed by the authenticated user"
@@ -285,6 +302,10 @@
     "/stores/{storeId}/config/{configId}": {
       "schema": "SecurityConfig",
       "description": "Store configuration and security settings"
+    },
+    "/stores/{storeId}/merchant_prices/{priceId}": {
+      "schema": "MerchantProductPrice",
+      "description": "Unified business store last selling prices per merchant and product"
     }
   }
 }

@@ -27,6 +27,7 @@ import {
 import type { 
   Merchant, 
   Product, 
+  MerchantProductPrice,
   Invoice, 
   Payment, 
   WorkOrder,
@@ -81,6 +82,8 @@ interface AppContextType {
   // Data
   merchants: Merchant[];
   products: Product[];
+  merchantPrices: Record<string, MerchantProductPrice>;
+  getMerchantLastPrice: (merchantId: string, productId: string) => number | null;
   invoices: Invoice[];
   payments: Payment[];
   expenses: Expense[];
@@ -246,6 +249,7 @@ export const triggerErrorFeedback = () => {
 const STORAGE_KEYS = {
   merchants: 'account_app_merchants',
   products: 'account_app_products',
+  merchantPrices: 'account_app_merchant_prices',
   invoices: 'account_app_invoices',
   payments: 'account_app_payments',
   expenses: 'account_app_expenses',
@@ -255,6 +259,12 @@ const STORAGE_KEYS = {
   currency: 'account_app_currency',
   storeName: 'account_app_store_name',
   theme: 'account_app_theme',
+};
+
+const makeMerchantPriceKey = (merchantId: string, productId: string): string => {
+  const safeM = String(merchantId || '').trim().replace(/[\/\s]+/g, '_');
+  const safeP = String(productId || '').trim().replace(/[\/\s]+/g, '_');
+  return `${safeM}__${safeP}`.slice(0, 128);
 };
 
 // Dedicated SmartScanner cloud store identifier in Firebase Firestore
@@ -427,6 +437,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
   const [merchants, setMerchants] = useState<Merchant[]>([]);
   const [products, setProducts] = useState<Product[]>([]);
+  const [merchantPrices, setMerchantPrices] = useState<Record<string, MerchantProductPrice>>({});
   const [invoices, setInvoices] = useState<Invoice[]>([]);
   const [payments, setPayments] = useState<Payment[]>([]);
   const [expenses, setExpenses] = useState<Expense[]>([]);
@@ -589,6 +600,14 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         setProducts([]);
       }
 
+      const mp = localStorage.getItem(getScopedStorageKey(STORAGE_KEYS.merchantPrices));
+      if (mp) {
+        const parsed: Record<string, MerchantProductPrice> = JSON.parse(mp);
+        setMerchantPrices(parsed && typeof parsed === 'object' ? parsed : {});
+      } else {
+        setMerchantPrices({});
+      }
+
       const inv = localStorage.getItem(getScopedStorageKey(STORAGE_KEYS.invoices));
       if (inv) {
         const parsed: Invoice[] = JSON.parse(inv);
@@ -648,13 +667,14 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     localStorage.setItem(getScopedStorageKey(STORAGE_KEYS.storeName), storeName);
     localStorage.setItem(getScopedStorageKey(STORAGE_KEYS.merchants), JSON.stringify(merchants));
     localStorage.setItem(getScopedStorageKey(STORAGE_KEYS.products), JSON.stringify(products));
+    localStorage.setItem(getScopedStorageKey(STORAGE_KEYS.merchantPrices), JSON.stringify(merchantPrices));
     localStorage.setItem(getScopedStorageKey(STORAGE_KEYS.invoices), JSON.stringify(invoices));
     localStorage.setItem(getScopedStorageKey(STORAGE_KEYS.payments), JSON.stringify(payments));
     localStorage.setItem(getScopedStorageKey(STORAGE_KEYS.expenses), JSON.stringify(expenses));
     localStorage.setItem(getScopedStorageKey(STORAGE_KEYS.orders), JSON.stringify(orders));
     localStorage.setItem(getScopedStorageKey(STORAGE_KEYS.personalContacts), JSON.stringify(personalContacts));
     localStorage.setItem(getScopedStorageKey(STORAGE_KEYS.personalTransactions), JSON.stringify(personalTransactions));
-  }, [currency, storeName, merchants, products, invoices, payments, expenses, orders, personalContacts, personalTransactions]);
+  }, [currency, storeName, merchants, products, merchantPrices, invoices, payments, expenses, orders, personalContacts, personalTransactions]);
 
   // 2. Auth listener, Auto Anonymous Sign-In & Online/Offline Network Listeners
   useEffect(() => {
@@ -764,6 +784,42 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     setupStoreListener<WorkOrder>('orders', setOrders, STORAGE_KEYS.orders);
     setupStoreListener<PersonalContact>('personal_contacts', setPersonalContacts, STORAGE_KEYS.personalContacts);
     setupStoreListener<PersonalTransaction>('personal_transactions', setPersonalTransactions, STORAGE_KEYS.personalTransactions);
+
+    // Real-time merchant-specific last prices subscription (isolated per branch/tenant)
+    const mpColRef = getStoreCollectionRef(db, 'merchant_prices', SHARED_STORE_ID);
+    const mpStorageKey = getScopedStorageKey(STORAGE_KEYS.merchantPrices);
+    const unsubMerchantPrices = onSnapshot(mpColRef, (snapshot) => {
+      if (!snapshot.metadata.fromCache) {
+        setCloudConnected(true);
+      }
+      const nextMap: Record<string, MerchantProductPrice> = {};
+      snapshot.forEach((docSnap) => {
+        const data = docSnap.data();
+        const mId = typeof data.merchantId === 'string' ? data.merchantId : '';
+        const pId = typeof data.productId === 'string' ? data.productId : '';
+        const price = Number(data.price);
+        if (mId && pId && Number.isFinite(price) && price > 0) {
+          nextMap[docSnap.id] = {
+            id: docSnap.id,
+            merchantId: mId,
+            productId: pId,
+            price,
+            updatedAt: typeof data.updatedAt === 'string' ? data.updatedAt : '',
+            source: data.source === 'order' ? 'order' : 'invoice',
+          };
+        }
+      });
+      setMerchantPrices(nextMap);
+      try {
+        localStorage.setItem(mpStorageKey, JSON.stringify(nextMap));
+      } catch {}
+    }, (err) => {
+      if (err?.code === 'unavailable') {
+        setCloudConnected(false);
+      }
+      console.warn('Shared store listener warning on merchant_prices:', err);
+    });
+    unsubs.push(unsubMerchantPrices);
 
     // Real-time security PIN & config subscription (isolated per tenant)
     const secDocRef = getStoreDocRef(db, 'config', 'security', SHARED_STORE_ID);
@@ -1020,6 +1076,27 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       setProducts(cleanP);
       localStorage.setItem(getScopedStorageKey(STORAGE_KEYS.products), JSON.stringify(cleanP));
 
+      const mpSnap = await getDocs(getStoreCollectionRef(db, 'merchant_prices', SHARED_STORE_ID));
+      const mpMap: Record<string, MerchantProductPrice> = {};
+      mpSnap.forEach(d => {
+        const data = d.data();
+        const mId = typeof data.merchantId === 'string' ? data.merchantId : '';
+        const pId = typeof data.productId === 'string' ? data.productId : '';
+        const price = Number(data.price);
+        if (mId && pId && Number.isFinite(price) && price > 0) {
+          mpMap[d.id] = {
+            id: d.id,
+            merchantId: mId,
+            productId: pId,
+            price,
+            updatedAt: typeof data.updatedAt === 'string' ? data.updatedAt : '',
+            source: data.source === 'order' ? 'order' : 'invoice',
+          };
+        }
+      });
+      setMerchantPrices(mpMap);
+      localStorage.setItem(getScopedStorageKey(STORAGE_KEYS.merchantPrices), JSON.stringify(mpMap));
+
       const expSnap = await getDocs(getStoreCollectionRef(db, 'expenses', SHARED_STORE_ID));
       const expItems: Expense[] = [];
       expSnap.forEach(d => {
@@ -1219,6 +1296,101 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     }
   };
 
+  // --- MERCHANT-SPECIFIC LAST PRICES ---
+  const getMerchantLastPrice = useCallback((merchantId: string, productId: string): number | null => {
+    if (!merchantId || !productId) return null;
+    const key = makeMerchantPriceKey(merchantId, productId);
+    const saved = merchantPrices[key];
+    if (saved && Number.isFinite(Number(saved.price)) && Number(saved.price) > 0) {
+      return Number(saved.price);
+    }
+
+    // Read-only fallback to most recent saved invoice or work order for this merchant + product
+    let bestPrice: number | null = null;
+    let bestTimestamp = '';
+
+    for (const inv of invoices) {
+      if (inv.isDeleted || inv.merchantId !== merchantId || !inv.items?.length) continue;
+      const ts = inv.updatedAt || inv.createdAt || inv.date || '';
+      for (const it of inv.items) {
+        if (it.productId === productId && Number(it.unitPrice) > 0 && ts >= bestTimestamp) {
+          bestTimestamp = ts;
+          bestPrice = Number(it.unitPrice);
+        }
+      }
+    }
+
+    for (const ord of orders) {
+      if (ord.isDeleted || ord.merchantId !== merchantId || !ord.items?.length) continue;
+      const ts = ord.updatedAt || ord.createdAt || ord.date || '';
+      for (const it of ord.items) {
+        if (it.productId === productId && Number(it.unitPrice) > 0 && ts >= bestTimestamp) {
+          bestTimestamp = ts;
+          bestPrice = Number(it.unitPrice);
+        }
+      }
+    }
+
+    return bestPrice;
+  }, [merchantPrices, invoices, orders]);
+
+  const recordMerchantPrices = (
+    merchantId: string,
+    items: { productId?: string; productName?: string; unitPrice?: number }[],
+    source: 'invoice' | 'order',
+    timestamp: string
+  ) => {
+    if (!merchantId || !items || items.length === 0) return;
+
+    const deduped = new Map<string, MerchantProductPrice>();
+    for (const item of items) {
+      const resolvedProductId =
+        (item.productId && item.productId.trim()) ||
+        (item.productName
+          ? products.find(p => p.name.trim().toLowerCase() === item.productName!.trim().toLowerCase())?.id || ''
+          : '');
+      const price = Number(item.unitPrice);
+      if (!resolvedProductId || !Number.isFinite(price) || price <= 0) continue;
+
+      const key = makeMerchantPriceKey(merchantId, resolvedProductId);
+      deduped.set(key, {
+        id: key,
+        merchantId,
+        productId: resolvedProductId,
+        price,
+        updatedAt: timestamp,
+        source,
+      });
+    }
+
+    if (deduped.size === 0) return;
+
+    const changedRecords: MerchantProductPrice[] = [];
+    deduped.forEach((record, key) => {
+      if (merchantPrices[key]?.price !== record.price) {
+        changedRecords.push(record);
+      }
+    });
+
+    if (changedRecords.length === 0) return;
+
+    setMerchantPrices(prev => {
+      const next = { ...prev };
+      for (const record of changedRecords) {
+        next[record.id] = record;
+      }
+      try {
+        localStorage.setItem(getScopedStorageKey(STORAGE_KEYS.merchantPrices), JSON.stringify(next));
+      } catch {}
+      return next;
+    });
+
+    for (const record of changedRecords) {
+      setDoc(getStoreDocRef(db, 'merchant_prices', record.id, SHARED_STORE_ID), record, { merge: true })
+        .catch(err => console.warn('Offline Sync merchant_prices:', err));
+    }
+  };
+
   // --- INVOICES CRUD ---
   const saveInvoice = async (
     data: Omit<Invoice, 'id' | 'createdAt' | 'updatedAt'> & { id?: string },
@@ -1283,6 +1455,9 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       // Non-blocking background sync to Firestore
       setDoc(getStoreDocRef(db, 'invoices', id, SHARED_STORE_ID), record, { merge: true })
         .catch(err => console.warn('Offline Sync:', err));
+
+      // Save merchant-specific last selling prices without modifying product base prices
+      recordMerchantPrices(record.merchantId, record.items, 'invoice', now);
 
       // Automatically deduct stock for sold items from products collection and local state
       if (record.items && record.items.length > 0) {
@@ -1650,6 +1825,9 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
       setDoc(getStoreDocRef(db, 'orders', id, SHARED_STORE_ID), record, { merge: true })
         .catch(err => console.warn('Offline Sync:', err));
+
+      // Save merchant-specific last selling prices without modifying product base prices
+      recordMerchantPrices(record.merchantId, record.items, 'order', now);
 
       const isEdit = Boolean(data.id);
       logAction(
@@ -2592,6 +2770,8 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       togglePrivacyMode,
       merchants,
       products,
+      merchantPrices,
+      getMerchantLastPrice,
       invoices,
       payments,
       expenses,

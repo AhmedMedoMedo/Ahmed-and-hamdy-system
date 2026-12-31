@@ -11,6 +11,7 @@ import {
 } from '../utils/formatters';
 import { ConfirmModal } from './ConfirmModal';
 import { ModalPortal } from './ModalPortal';
+import { MerchantPriceHint } from './MerchantPriceHint';
 import { 
   Truck, 
   Search, 
@@ -50,6 +51,7 @@ export const WorkOrdersView: React.FC<WorkOrdersViewProps> = ({
     products, 
     invoices,
     merchantBalances,
+    getMerchantLastPrice,
     currency, 
     saveWorkOrder, 
     removeWorkOrder, 
@@ -126,7 +128,8 @@ export const WorkOrdersView: React.FC<WorkOrdersViewProps> = ({
       setNotes(existing.notes || '');
     } else {
       setEditingOrder(null);
-      setMerchantId(merchants[0]?.id || '');
+      const resolvedMerchantId = merchants[0]?.id || '';
+      setMerchantId(resolvedMerchantId);
       setOrderDate(getTodayDateString());
       setOrderNumber(generateOrderNumber(orders.length));
       setNotes('');
@@ -134,11 +137,15 @@ export const WorkOrdersView: React.FC<WorkOrdersViewProps> = ({
       // Prepopulate first product if available, with empty quantity ready for typing
       const firstProd = products[0];
       if (firstProd) {
+        const lastMerchantPrice = resolvedMerchantId
+          ? getMerchantLastPrice(resolvedMerchantId, firstProd.id)
+          : null;
+        const resolvedUnitPrice = lastMerchantPrice !== null ? lastMerchantPrice : firstProd.price;
         setItems([{
           id: `ord_it_${Date.now()}`,
           productId: firstProd.id || '',
           productName: firstProd.name,
-          unitPrice: firstProd.price,
+          unitPrice: resolvedUnitPrice,
           quantityOrdered: 0,
           quantityDelivered: 0,
           quantityRemaining: 0,
@@ -167,13 +174,43 @@ export const WorkOrdersView: React.FC<WorkOrdersViewProps> = ({
   };
 
   // Add Item to Order Form
+  const applyMerchantPricesToItems = (targetMerchantId: string) => {
+    if (editingOrder) return;
+    setItems(prevItems =>
+      prevItems.map(it => {
+        if (!it.productId) return it;
+        const prod = products.find(p => p.id === it.productId);
+        if (!prod) return it;
+        const lastMerchantPrice = targetMerchantId
+          ? getMerchantLastPrice(targetMerchantId, prod.id)
+          : null;
+        const nextPrice = lastMerchantPrice !== null ? lastMerchantPrice : prod.price;
+        return {
+          ...it,
+          unitPrice: nextPrice,
+        };
+      })
+    );
+  };
+
+  const handleMerchantChange = (newMerchantId: string) => {
+    setMerchantId(newMerchantId);
+    applyMerchantPricesToItems(newMerchantId);
+  };
+
   const handleAddItem = () => {
     const firstProd = products[0];
+    const lastMerchantPrice = firstProd && merchantId
+      ? getMerchantLastPrice(merchantId, firstProd.id)
+      : null;
+    const resolvedUnitPrice = firstProd
+      ? (lastMerchantPrice !== null ? lastMerchantPrice : firstProd.price)
+      : 0;
     const newItem: OrderItem = {
       id: `ord_it_${Date.now()}_${Math.random().toString(36).substring(2, 6)}`,
       productId: firstProd ? (firstProd.id || '') : '',
       productName: firstProd ? firstProd.name : '',
-      unitPrice: firstProd ? firstProd.price : 0,
+      unitPrice: resolvedUnitPrice,
       quantityOrdered: 0,
       quantityDelivered: 0,
       quantityRemaining: 0,
@@ -208,13 +245,15 @@ export const WorkOrdersView: React.FC<WorkOrdersViewProps> = ({
   const handleItemProductChange = (idx: number, prodId: string) => {
     const prod = products.find(p => p.id === prodId);
     if (!prod) return;
+    const lastMerchantPrice = merchantId ? getMerchantLastPrice(merchantId, prod.id) : null;
+    const resolvedPrice = lastMerchantPrice !== null ? lastMerchantPrice : prod.price;
     const next = [...items];
     const qtyOrdered = next[idx].quantityOrdered || 0;
     next[idx] = {
       ...next[idx],
       productId: prod.id,
       productName: prod.name,
-      unitPrice: prod.price,
+      unitPrice: resolvedPrice,
       unit: prod.unit,
       quantityOrdered: qtyOrdered,
       quantityRemaining: Math.max(0, qtyOrdered - next[idx].quantityDelivered),
@@ -264,7 +303,7 @@ export const WorkOrdersView: React.FC<WorkOrdersViewProps> = ({
       address: '',
       notes: '',
     });
-    setMerchantId(newId);
+    handleMerchantChange(newId);
     setQuickMerchantName('');
     setQuickMerchantPhone('');
     setIsQuickAddMerchantOpen(false);
@@ -931,7 +970,7 @@ export const WorkOrdersView: React.FC<WorkOrdersViewProps> = ({
                     badgeColor: 'bg-rose-50 dark:bg-rose-950/60 text-rose-700 dark:text-rose-400',
                   }))}
                   value={merchantId}
-                  onChange={setMerchantId}
+                  onChange={handleMerchantChange}
                   placeholder="ابحث بالاسم أو الهاتف من أول حرف..."
                   searchPlaceholder="اكتب أول حرف للبحث الفوري عن التاجر..."
                   onAddNew={() => setIsQuickAddMerchantOpen(true)}
@@ -1142,6 +1181,37 @@ export const WorkOrdersView: React.FC<WorkOrdersViewProps> = ({
                           <Trash className="w-4 h-4" />
                         </button>
                       </div>
+
+                      {/* Merchant-specific previous price reminder & restore base price */}
+                      {(() => {
+                        const prodObj = item.productId
+                          ? products.find(p => p.id === item.productId)
+                          : undefined;
+                        const basePrice = prodObj ? Number(prodObj.price) || 0 : null;
+                        const savedPrice =
+                          merchantId && item.productId
+                            ? getMerchantLastPrice(merchantId, item.productId)
+                            : null;
+                        return (
+                          <MerchantPriceHint
+                            basePrice={basePrice}
+                            savedMerchantPrice={savedPrice}
+                            currentPrice={Number(item.unitPrice) || 0}
+                            currency={currency}
+                            isPrivacyMode={isPrivacyMode}
+                            onRestoreBasePrice={() => {
+                              if (basePrice !== null) {
+                                handleItemChange(idx, 'unitPrice', basePrice);
+                              }
+                            }}
+                            onApplyMerchantPrice={() => {
+                              if (savedPrice !== null) {
+                                handleItemChange(idx, 'unitPrice', savedPrice);
+                              }
+                            }}
+                          />
+                        );
+                      })()}
                     </div>
                   ))}
                 </div>

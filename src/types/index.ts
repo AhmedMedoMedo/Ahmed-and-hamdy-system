@@ -32,6 +32,15 @@ export interface Product {
   updatedAt: string;
 }
 
+export interface MerchantProductPrice {
+  id: string;           // `${merchantId}__${productId}`
+  merchantId: string;
+  productId: string;
+  price: number;
+  updatedAt: string;
+  source?: 'invoice' | 'order';
+}
+
 export interface InvoiceItem {
   id: string;
   productId?: string;

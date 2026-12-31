@@ -12,6 +12,7 @@ import {
 } from '../utils/formatters';
 import { ConfirmModal } from './ConfirmModal';
 import { ModalPortal } from './ModalPortal';
+import { MerchantPriceHint } from './MerchantPriceHint';
 import { SearchableSelect } from './SearchableSelect';
 import { 
   FileText, 
@@ -56,6 +57,8 @@ export const InvoicesView: React.FC<InvoicesViewProps> = ({
     merchants, 
     products, 
     merchantBalances,
+    getMerchantLastPrice,
+    isPrivacyMode,
     selectedMonth, 
     currency, 
     saveInvoice, 
@@ -113,7 +116,8 @@ export const InvoicesView: React.FC<InvoicesViewProps> = ({
     } else {
       setEditingInvoice(null);
       setInvoiceNumber(generateInvoiceNumber(invoices.length));
-      setMerchantId(preselectedMerchantId || (merchants[0]?.id || ''));
+      const resolvedMerchantId = preselectedMerchantId || (merchants[0]?.id || '');
+      setMerchantId(resolvedMerchantId);
       setInvoiceDate(getTodayDateString());
       setDiscountType('amount');
       setDiscountValue(0);
@@ -123,12 +127,16 @@ export const InvoicesView: React.FC<InvoicesViewProps> = ({
       // If preselected product is passed or available products
       const prodToUse = preselectedProd || products[0];
       if (prodToUse) {
+        const lastMerchantPrice = resolvedMerchantId
+          ? getMerchantLastPrice(resolvedMerchantId, prodToUse.id)
+          : null;
+        const resolvedUnitPrice = lastMerchantPrice !== null ? lastMerchantPrice : prodToUse.price;
         setItems([{
           id: `item_${Date.now()}`,
           productId: prodToUse.id,
           productName: prodToUse.name,
           quantity: 0,
-          unitPrice: prodToUse.price,
+          unitPrice: resolvedUnitPrice,
           total: 0,
         }]);
       } else {
@@ -152,14 +160,45 @@ export const InvoicesView: React.FC<InvoicesViewProps> = ({
   };
 
   // Item helpers
+  const applyMerchantPricesToItems = (targetMerchantId: string) => {
+    if (editingInvoice) return;
+    setItems(prevItems =>
+      prevItems.map(it => {
+        if (!it.productId) return it;
+        const prod = products.find(p => p.id === it.productId);
+        if (!prod) return it;
+        const lastMerchantPrice = targetMerchantId
+          ? getMerchantLastPrice(targetMerchantId, prod.id)
+          : null;
+        const nextPrice = lastMerchantPrice !== null ? lastMerchantPrice : prod.price;
+        return {
+          ...it,
+          unitPrice: nextPrice,
+          total: nextPrice * (it.quantity || 0),
+        };
+      })
+    );
+  };
+
+  const handleMerchantChange = (newMerchantId: string) => {
+    setMerchantId(newMerchantId);
+    applyMerchantPricesToItems(newMerchantId);
+  };
+
   const handleAddItem = () => {
     const firstProd = products[0];
+    const lastMerchantPrice = firstProd && merchantId
+      ? getMerchantLastPrice(merchantId, firstProd.id)
+      : null;
+    const resolvedUnitPrice = firstProd
+      ? (lastMerchantPrice !== null ? lastMerchantPrice : firstProd.price)
+      : 0;
     const newItem: InvoiceItem = {
       id: `item_${Date.now()}_${Math.random().toString(36).substring(2, 6)}`,
       productId: firstProd ? firstProd.id : undefined,
       productName: firstProd ? firstProd.name : '',
       quantity: 0,
-      unitPrice: firstProd ? firstProd.price : 0,
+      unitPrice: resolvedUnitPrice,
       total: 0,
     };
     setItems([...items, newItem]);
@@ -191,14 +230,16 @@ export const InvoicesView: React.FC<InvoicesViewProps> = ({
   const handleItemProductChange = (idx: number, prodId: string) => {
     const prod = products.find(p => p.id === prodId);
     if (!prod) return;
+    const lastMerchantPrice = merchantId ? getMerchantLastPrice(merchantId, prod.id) : null;
+    const resolvedPrice = lastMerchantPrice !== null ? lastMerchantPrice : prod.price;
     const next = [...items];
     const currentQty = next[idx].quantity || 0;
     next[idx] = {
       ...next[idx],
       productId: prod.id,
       productName: prod.name,
-      unitPrice: prod.price,
-      total: prod.price * currentQty,
+      unitPrice: resolvedPrice,
+      total: resolvedPrice * currentQty,
     };
     setItems(next);
     setTimeout(() => {
@@ -246,7 +287,7 @@ export const InvoicesView: React.FC<InvoicesViewProps> = ({
       address: '',
       notes: '',
     });
-    setMerchantId(newId);
+    handleMerchantChange(newId);
     setQuickMerchantName('');
     setQuickMerchantPhone('');
     setIsQuickAddMerchantOpen(false);
@@ -625,7 +666,7 @@ export const InvoicesView: React.FC<InvoicesViewProps> = ({
                     badgeColor: 'bg-rose-50 dark:bg-rose-950/60 text-rose-700 dark:text-rose-400',
                   }))}
                   value={merchantId}
-                  onChange={setMerchantId}
+                  onChange={handleMerchantChange}
                   placeholder="ابحث بالاسم أو الهاتف من أول حرف..."
                   searchPlaceholder="اكتب أول حرف للبحث الفوري..."
                   onAddNew={() => setIsQuickAddMerchantOpen(true)}
@@ -793,6 +834,37 @@ export const InvoicesView: React.FC<InvoicesViewProps> = ({
                           <Trash className="w-4 h-4" />
                         </button>
                       </div>
+
+                      {/* Merchant-specific previous price reminder & restore base price */}
+                      {(() => {
+                        const prodObj = item.productId
+                          ? products.find(p => p.id === item.productId)
+                          : undefined;
+                        const basePrice = prodObj ? Number(prodObj.price) || 0 : null;
+                        const savedPrice =
+                          merchantId && item.productId
+                            ? getMerchantLastPrice(merchantId, item.productId)
+                            : null;
+                        return (
+                          <MerchantPriceHint
+                            basePrice={basePrice}
+                            savedMerchantPrice={savedPrice}
+                            currentPrice={Number(item.unitPrice) || 0}
+                            currency={currency}
+                            isPrivacyMode={isPrivacyMode}
+                            onRestoreBasePrice={() => {
+                              if (basePrice !== null) {
+                                handleItemChange(idx, 'unitPrice', basePrice);
+                              }
+                            }}
+                            onApplyMerchantPrice={() => {
+                              if (savedPrice !== null) {
+                                handleItemChange(idx, 'unitPrice', savedPrice);
+                              }
+                            }}
+                          />
+                        );
+                      })()}
                     </div>
                   ))}
                 </div>
