@@ -12,6 +12,7 @@ import {
 import { ConfirmModal } from './ConfirmModal';
 import { ModalPortal } from './ModalPortal';
 import { MerchantPriceHint } from './MerchantPriceHint';
+import { QuickAddProductModal, type QuickCreatedProduct } from './QuickAddProductModal';
 import { 
   Truck, 
   Search, 
@@ -57,7 +58,6 @@ export const WorkOrdersView: React.FC<WorkOrdersViewProps> = ({
     removeWorkOrder, 
     deliverWorkOrder,
     saveMerchant,
-    saveProduct,
     showToast,
     isPrivacyMode
   } = useApp();
@@ -86,11 +86,10 @@ export const WorkOrdersView: React.FC<WorkOrdersViewProps> = ({
   const [quickMerchantName, setQuickMerchantName] = useState('');
   const [quickMerchantPhone, setQuickMerchantPhone] = useState('');
 
-  // Inline Quick Add Product
+  // Quick Add Product Modal State
   const [isQuickAddProductOpen, setIsQuickAddProductOpen] = useState(false);
   const [activeItemIdx, setActiveItemIdx] = useState<number | null>(null);
   const [quickProductName, setQuickProductName] = useState('');
-  const [quickProductPrice, setQuickProductPrice] = useState('');
 
   // Delivery Modal State
   const [deliveryModalOrder, setDeliveryModalOrder] = useState<WorkOrder | null>(null);
@@ -171,6 +170,9 @@ export const WorkOrdersView: React.FC<WorkOrdersViewProps> = ({
     setIsFormOpen(false);
     setEditingOrder(null);
     setFormError(null);
+    setIsQuickAddProductOpen(false);
+    setActiveItemIdx(null);
+    setQuickProductName('');
   };
 
   // Add Item to Order Form
@@ -310,25 +312,32 @@ export const WorkOrdersView: React.FC<WorkOrdersViewProps> = ({
     showToast('تمت إضافة واختيار التاجر');
   };
 
-  // Quick Add Product
-  const handleQuickAddProduct = async (idx: number) => {
-    if (!quickProductName.trim()) return;
-    try {
-      const newId = await saveProduct({
-        name: quickProductName.trim(),
-        price: parseFloat(quickProductPrice) || 0,
-        unit: 'قطعة',
-        stock: 0
-      });
-      handleItemProductChange(idx, newId);
-      setQuickProductName('');
-      setQuickProductPrice('');
-      setIsQuickAddProductOpen(false);
-      setActiveItemIdx(null);
-      showToast('تم حفظ الصنف الجديد في المخزن بنجاح');
-    } catch {
-      showToast('خطأ في حفظ الصنف');
-    }
+  // Quick Add Product Callback (sets created product directly without waiting for products array re-render)
+  const handleQuickProductCreated = (created: QuickCreatedProduct) => {
+    if (activeItemIdx === null) return;
+    const idx = activeItemIdx;
+    setItems(prevItems => {
+      if (idx < 0 || idx >= prevItems.length) return prevItems;
+      const next = [...prevItems];
+      const qtyOrdered = next[idx].quantityOrdered || 0;
+      next[idx] = {
+        ...next[idx],
+        productId: created.id,
+        productName: created.name,
+        unitPrice: created.price,
+        unit: created.unit,
+        quantityOrdered: qtyOrdered,
+        quantityRemaining: Math.max(0, qtyOrdered - (next[idx].quantityDelivered || 0)),
+      };
+      return next;
+    });
+    setTimeout(() => {
+      const qtyInput = document.getElementById(`qty-input-${idx}`) as HTMLInputElement;
+      if (qtyInput) {
+        qtyInput.focus();
+        qtyInput.select();
+      }
+    }, 60);
   };
 
   // Submit Order Form
@@ -1063,50 +1072,14 @@ export const WorkOrdersView: React.FC<WorkOrdersViewProps> = ({
                               placeholder="-- ابحث عن صنف بالاسم من أول حرف --"
                               searchPlaceholder="اكتب أول حرف للبحث الفوري عن المنتج..."
                               accentColor="indigo"
-                              onAddNew={() => {
+                              onAddNew={(searchText) => {
                                 setActiveItemIdx(idx);
-                                setQuickProductName(item.productName || '');
+                                setQuickProductName(searchText || '');
                                 setIsQuickAddProductOpen(true);
                               }}
-                              addNewText="+ إضافة صنف جديد للمخزن"
+                              addNewText="إضافة منتج جديد"
+                              formatAddNewText={(q) => `إضافة "${q}" كمنتج جديد`}
                             />
-                            {activeItemIdx === idx && isQuickAddProductOpen && (
-                              <div className="mt-2 p-3 bg-indigo-50/70 dark:bg-indigo-950/40 border border-indigo-200 dark:border-indigo-800 rounded-xl space-y-2">
-                                <span className="font-bold text-xs text-indigo-900 dark:text-indigo-200 block">حفظ الصنف في قاعدة البيانات:</span>
-                                <input
-                                  type="text"
-                                  placeholder="اسم الصنف الجديد"
-                                  value={quickProductName}
-                                  onChange={(e) => setQuickProductName(e.target.value)}
-                                  className="w-full px-2.5 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-900 dark:text-white text-xs"
-                                />
-                                <input
-                                  type="number"
-                                  step="any"
-                                  min="0"
-                                  placeholder="السعر الافتراضي للوحدة (اختياري)"
-                                  value={quickProductPrice}
-                                  onChange={(e) => setQuickProductPrice(e.target.value)}
-                                  className="w-full px-2.5 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-900 dark:text-white text-xs font-mono-num"
-                                />
-                                <div className="flex justify-end gap-1.5 pt-1">
-                                  <button
-                                    type="button"
-                                    onClick={() => { setIsQuickAddProductOpen(false); setActiveItemIdx(null); }}
-                                    className="px-2 py-1 text-xs text-slate-500 dark:text-slate-400"
-                                  >
-                                    إلغاء
-                                  </button>
-                                  <button
-                                    type="button"
-                                    onClick={() => handleQuickAddProduct(idx)}
-                                    className="px-3 py-1 bg-indigo-600 hover:bg-indigo-700 text-white rounded-lg text-xs font-bold active:scale-95 transition-all"
-                                  >
-                                    حفظ واختيار
-                                  </button>
-                                </div>
-                              </div>
-                            )}
                             <input
                               type="text"
                               placeholder=""
@@ -1116,14 +1089,28 @@ export const WorkOrdersView: React.FC<WorkOrdersViewProps> = ({
                             />
                           </div>
                         ) : (
-                          <input
-                            type="text"
-                            required
-                            placeholder="اسم المنتج المطلوب"
-                            value={item.productName}
-                            onChange={(e) => handleItemChange(idx, 'productName', e.target.value)}
-                            className="w-full px-2.5 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-900 dark:text-white text-xs"
-                          />
+                          <div className="space-y-1.5">
+                            <input
+                              type="text"
+                              required
+                              placeholder="اسم المنتج المطلوب"
+                              value={item.productName}
+                              onChange={(e) => handleItemChange(idx, 'productName', e.target.value)}
+                              className="w-full px-2.5 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-900 dark:text-white text-xs"
+                            />
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setActiveItemIdx(idx);
+                                setQuickProductName(item.productName || '');
+                                setIsQuickAddProductOpen(true);
+                              }}
+                              className="inline-flex items-center gap-1 text-[11px] font-bold text-indigo-600 dark:text-indigo-400 hover:underline"
+                            >
+                              <Plus className="w-3 h-3" />
+                              <span>إضافة منتج جديد للقائمة</span>
+                            </button>
+                          </div>
                         )}
                       </div>
 
@@ -1747,6 +1734,19 @@ export const WorkOrdersView: React.FC<WorkOrdersViewProps> = ({
         </div>
         </ModalPortal>
       )}
+
+      {/* Quick Add Product Modal (Portaled above work order without closing or resetting form) */}
+      <QuickAddProductModal
+        isOpen={isQuickAddProductOpen && activeItemIdx !== null}
+        initialName={quickProductName}
+        accentColor="indigo"
+        onClose={() => {
+          setIsQuickAddProductOpen(false);
+          setActiveItemIdx(null);
+          setQuickProductName('');
+        }}
+        onCreated={handleQuickProductCreated}
+      />
 
       {/* Delete Confirmation Modal */}
       <ConfirmModal

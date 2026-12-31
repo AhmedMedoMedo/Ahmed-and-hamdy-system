@@ -13,6 +13,7 @@ import {
 import { ConfirmModal } from './ConfirmModal';
 import { ModalPortal } from './ModalPortal';
 import { MerchantPriceHint } from './MerchantPriceHint';
+import { QuickAddProductModal, type QuickCreatedProduct } from './QuickAddProductModal';
 import { SearchableSelect } from './SearchableSelect';
 import { 
   FileText, 
@@ -88,6 +89,10 @@ export const InvoicesView: React.FC<InvoicesViewProps> = ({
   const [quickMerchantName, setQuickMerchantName] = useState('');
   const [quickMerchantPhone, setQuickMerchantPhone] = useState('');
 
+  // Quick Add Product Modal State
+  const [quickAddProductRowIdx, setQuickAddProductRowIdx] = useState<number | null>(null);
+  const [quickAddProductInitialName, setQuickAddProductInitialName] = useState('');
+
   // Delete modal state
   const [invoiceToDelete, setInvoiceToDelete] = useState<Invoice | null>(null);
 
@@ -156,6 +161,8 @@ export const InvoicesView: React.FC<InvoicesViewProps> = ({
     setIsFormOpen(false);
     setEditingInvoice(null);
     setFormError(null);
+    setQuickAddProductRowIdx(null);
+    setQuickAddProductInitialName('');
     if (onClearInitialCreate) onClearInitialCreate();
   };
 
@@ -249,6 +256,31 @@ export const InvoicesView: React.FC<InvoicesViewProps> = ({
         qtyInput.select();
       }
     }, 50);
+  };
+
+  const handleQuickProductCreated = (created: QuickCreatedProduct) => {
+    if (quickAddProductRowIdx === null) return;
+    const idx = quickAddProductRowIdx;
+    setItems(prevItems => {
+      if (idx < 0 || idx >= prevItems.length) return prevItems;
+      const next = [...prevItems];
+      const currentQty = next[idx].quantity || 0;
+      next[idx] = {
+        ...next[idx],
+        productId: created.id,
+        productName: created.name,
+        unitPrice: created.price,
+        total: created.price * currentQty,
+      };
+      return next;
+    });
+    setTimeout(() => {
+      const qtyInput = document.getElementById(`qty-input-${idx}`) as HTMLInputElement;
+      if (qtyInput) {
+        qtyInput.focus();
+        qtyInput.select();
+      }
+    }, 60);
   };
 
   const handleItemChange = (idx: number, field: keyof InvoiceItem, value: any) => {
@@ -755,6 +787,12 @@ export const InvoicesView: React.FC<InvoicesViewProps> = ({
                               placeholder="-- ابحث عن صنف بالاسم من أول حرف --"
                               searchPlaceholder="اكتب أول حرف للبحث الفوري عن المنتج..."
                               accentColor="emerald"
+                              onAddNew={(searchText) => {
+                                setQuickAddProductRowIdx(idx);
+                                setQuickAddProductInitialName(searchText || '');
+                              }}
+                              addNewText="إضافة منتج جديد"
+                              formatAddNewText={(q) => `إضافة "${q}" كمنتج جديد`}
                             />
                             <input
                               type="text"
@@ -765,14 +803,27 @@ export const InvoicesView: React.FC<InvoicesViewProps> = ({
                             />
                           </div>
                         ) : (
-                          <input
-                            type="text"
-                            required
-                            placeholder="اسم المنتج المباع للتاجر"
-                            value={item.productName}
-                            onChange={(e) => handleItemChange(idx, 'productName', e.target.value)}
-                            className="w-full px-2.5 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-900 dark:text-white text-xs"
-                          />
+                          <div className="space-y-1.5">
+                            <input
+                              type="text"
+                              required
+                              placeholder="اسم المنتج المباع للتاجر"
+                              value={item.productName}
+                              onChange={(e) => handleItemChange(idx, 'productName', e.target.value)}
+                              className="w-full px-2.5 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-900 dark:text-white text-xs"
+                            />
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setQuickAddProductRowIdx(idx);
+                                setQuickAddProductInitialName(item.productName || '');
+                              }}
+                              className="inline-flex items-center gap-1 text-[11px] font-bold text-emerald-600 dark:text-emerald-400 hover:underline"
+                            >
+                              <Plus className="w-3 h-3" />
+                              <span>إضافة منتج جديد للقائمة</span>
+                            </button>
+                          </div>
                         )}
                       </div>
 
@@ -1083,6 +1134,18 @@ export const InvoicesView: React.FC<InvoicesViewProps> = ({
         </div>
         </ModalPortal>
       )}
+
+      {/* Quick Add Product Modal (Portaled above invoice without closing or resetting form) */}
+      <QuickAddProductModal
+        isOpen={quickAddProductRowIdx !== null}
+        initialName={quickAddProductInitialName}
+        accentColor="emerald"
+        onClose={() => {
+          setQuickAddProductRowIdx(null);
+          setQuickAddProductInitialName('');
+        }}
+        onCreated={handleQuickProductCreated}
+      />
 
       {/* Delete Confirmation Modal */}
       <ConfirmModal

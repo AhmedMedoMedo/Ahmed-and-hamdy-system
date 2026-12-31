@@ -18,8 +18,9 @@ interface SearchableSelectProps {
   label?: string;
   required?: boolean;
   emptyMessage?: string;
-  onAddNew?: () => void;
+  onAddNew?: (searchQuery?: string) => void;
   addNewText?: string;
+  formatAddNewText?: (searchQuery: string) => string;
   accentColor?: 'emerald' | 'teal' | 'indigo' | 'rose';
   disabled?: boolean;
   dropdownHeader?: React.ReactNode;
@@ -38,6 +39,7 @@ export const SearchableSelect: React.FC<SearchableSelectProps> = ({
   emptyMessage = 'لا توجد نتائج مطابقة',
   onAddNew,
   addNewText = '+ إضافة جديد',
+  formatAddNewText,
   accentColor = 'emerald',
   disabled = false,
   dropdownHeader,
@@ -98,6 +100,24 @@ export const SearchableSelect: React.FC<SearchableSelectProps> = ({
     indigo: 'bg-indigo-50 dark:bg-indigo-950/40 text-indigo-800 dark:text-indigo-300',
     rose: 'bg-rose-50 dark:bg-rose-950/40 text-rose-800 dark:text-rose-300',
   }[accentColor];
+
+  const addBtnColor = {
+    emerald: 'text-emerald-600 dark:text-emerald-400',
+    teal: 'text-teal-600 dark:text-teal-400',
+    indigo: 'text-indigo-600 dark:text-indigo-400',
+    rose: 'text-rose-600 dark:text-rose-400',
+  }[accentColor];
+
+  const trimmedQuery = query.trim();
+  const displayAddLabel = (
+    trimmedQuery && formatAddNewText ? formatAddNewText(trimmedQuery) : addNewText
+  ).replace(/^\+\s*/, '');
+
+  const handleTriggerAddNew = () => {
+    const currentText = query.trim();
+    setIsOpen(false);
+    onAddNew?.(currentText);
+  };
 
   return (
     <div className="relative w-full" ref={containerRef}>
@@ -179,18 +199,15 @@ export const SearchableSelect: React.FC<SearchableSelectProps> = ({
 
             {/* Quick Add New Trigger if supplied */}
             {onAddNew && (
-              <div className="flex items-center justify-between mt-1.5 pt-1 border-t border-slate-200/60 dark:border-slate-700/60">
-                <span className="text-[10px] text-slate-400">غير موجود بالقائمة؟</span>
+              <div className="flex items-center justify-between gap-2 mt-1.5 pt-1.5 border-t border-slate-200/60 dark:border-slate-700/60">
+                <span className="text-[10px] text-slate-400 shrink-0">غير موجود بالقائمة؟</span>
                 <button
                   type="button"
-                  onClick={() => {
-                    setIsOpen(false);
-                    onAddNew();
-                  }}
-                  className="text-[11px] font-bold text-emerald-600 dark:text-emerald-400 hover:underline flex items-center gap-1"
+                  onClick={handleTriggerAddNew}
+                  className={`text-[11px] font-bold ${addBtnColor} hover:underline flex items-center gap-1 min-w-0 text-right`}
                 >
-                  <Plus className="w-3 h-3" />
-                  <span>{addNewText}</span>
+                  <Plus className="w-3 h-3 shrink-0" />
+                  <span className="truncate">{displayAddLabel}</span>
                 </button>
               </div>
             )}
@@ -243,14 +260,11 @@ export const SearchableSelect: React.FC<SearchableSelectProps> = ({
                 {onAddNew && (
                   <button
                     type="button"
-                    onClick={() => {
-                      setIsOpen(false);
-                      onAddNew();
-                    }}
-                    className="mt-1.5 inline-flex items-center gap-1 text-[11px] font-bold text-emerald-600 dark:text-emerald-400 hover:underline"
+                    onClick={handleTriggerAddNew}
+                    className={`mt-1.5 inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-slate-100 dark:bg-slate-800 text-[11px] font-bold ${addBtnColor} hover:underline max-w-full`}
                   >
-                    <Plus className="w-3 h-3" />
-                    <span>{addNewText}</span>
+                    <Plus className="w-3 h-3 shrink-0" />
+                    <span className="truncate">{displayAddLabel}</span>
                   </button>
                 )}
               </div>
