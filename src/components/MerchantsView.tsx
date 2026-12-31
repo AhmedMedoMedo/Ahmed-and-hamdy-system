@@ -4,6 +4,7 @@ import type { Merchant, Invoice, Payment, MerchantStatementPrintData, PrintBalan
 import { formatCurrency, formatDateArabic, getTimeAgoArabic, getTodayDateString, getMonthKeyFromDate, formatMonthName } from '../utils/formatters';
 import { ConfirmModal } from './ConfirmModal';
 import { ModalPortal } from './ModalPortal';
+import { RemainingDebtShareModal } from './RemainingDebtShareModal';
 import { 
   Users, 
   Search, 
@@ -89,6 +90,22 @@ export const MerchantsView: React.FC<MerchantsViewProps> = ({
   // Detail / Statement state
   const [activeMerchantId, setActiveMerchantId] = useState<string | null>(initialSelectedMerchantId || null);
   const [statementTab, setStatementTab] = useState<'all' | 'invoices' | 'payments'>('all');
+  const [isRemainingDebtShareOpen, setIsRemainingDebtShareOpen] = useState(false);
+
+  // Sync deep-linked merchant selection even when this view is reused from an adjacent swipe preview pane
+  useEffect(() => {
+    if (initialSelectedMerchantId) {
+      setActiveMerchantId(initialSelectedMerchantId);
+      setStatementTab('all');
+      setIsRemainingDebtShareOpen(false);
+    }
+  }, [initialSelectedMerchantId]);
+
+  const handleCloseStatementModal = () => {
+    setIsRemainingDebtShareOpen(false);
+    setActiveMerchantId(null);
+    if (onClearSelectedMerchant) onClearSelectedMerchant();
+  };
 
   // Deletion Modal state (replaces window.confirm completely)
   const [deleteDialog, setDeleteDialog] = useState<{
@@ -973,33 +990,10 @@ export const MerchantsView: React.FC<MerchantsViewProps> = ({
     });
   };
 
-  // Share statement via WhatsApp
+  // Share remaining debt statement as image screenshot via WhatsApp (Photo Only)
   const handleShareWhatsApp = () => {
     if (!activeMerchant) return;
-    const b = merchantBalances[activeMerchant.id] || { totalInvoicedAllTime: 0, totalPaidAllTime: 0, currentDebt: 0 };
-    const text = `*كشف حساب التاجر: ${activeMerchant.name}*
-------------------------------
-إجمالي المسحوبات: ${formatCurrency(b.totalInvoicedAllTime, currency)}
-إجمالي المسدد: ${formatCurrency(b.totalPaidAllTime, currency)}
-*المتبقي دين: ${formatCurrency(b.currentDebt, currency)}*
-------------------------------
-تاريخ الاستخراج: ${formatDateArabic(getTodayDateString())}`;
-
-    const encoded = encodeURIComponent(text);
-    const phone = activeMerchant.phone.replace(/[^0-9]/g, '');
-    const url = phone ? `https://wa.me/${phone}?text=${encoded}` : `https://wa.me/?text=${encoded}`;
-    
-    // Copy to clipboard as well for convenience
-    if (navigator.clipboard) {
-      navigator.clipboard.writeText(text).catch(() => {});
-    }
-    const a = document.createElement('a');
-    a.href = url;
-    a.target = '_blank';
-    a.rel = 'noopener noreferrer';
-    document.body.appendChild(a);
-    a.click();
-    document.body.removeChild(a);
+    setIsRemainingDebtShareOpen(true);
   };
 
   return (
@@ -1530,14 +1524,14 @@ export const MerchantsView: React.FC<MerchantsViewProps> = ({
                   <button
                     onClick={handleShareWhatsApp}
                     className="p-1.5 rounded-lg bg-emerald-50 dark:bg-emerald-950/60 text-emerald-700 dark:text-emerald-400 text-xs font-bold flex items-center gap-1 hover:bg-emerald-100 dark:hover:bg-emerald-900/60 transition-colors"
-                    title="مشاركة عبر واتساب"
+                    title="مشاركة صورة بيان الدين المتبقي عبر واتساب"
                   >
                     <Share2 className="w-3.5 h-3.5" />
                     <span>واتساب</span>
                   </button>
 
                   <button
-                    onClick={() => setActiveMerchantId(null)}
+                    onClick={handleCloseStatementModal}
                     className="p-1 text-slate-400 hover:text-slate-600 dark:hover:text-slate-200 rounded-lg"
                   >
                     <X className="w-5 h-5" />
@@ -1926,7 +1920,7 @@ export const MerchantsView: React.FC<MerchantsViewProps> = ({
                 <button
                   onClick={() => {
                     if (onOpenNewInvoiceWithMerchant) onOpenNewInvoiceWithMerchant(activeMerchant.id);
-                    setActiveMerchantId(null);
+                    handleCloseStatementModal();
                   }}
                   className="flex-1 py-2.5 sm:py-2.5 bg-blue-600 hover:bg-blue-700 text-white rounded-xl text-xs font-bold shadow-md active:scale-95 transition-all"
                 >
@@ -1935,7 +1929,7 @@ export const MerchantsView: React.FC<MerchantsViewProps> = ({
                 <button
                   onClick={() => {
                     if (onOpenNewPaymentWithMerchant) onOpenNewPaymentWithMerchant(activeMerchant.id);
-                    setActiveMerchantId(null);
+                    handleCloseStatementModal();
                   }}
                   className="flex-1 py-2.5 sm:py-2.5 bg-emerald-600 hover:bg-emerald-700 text-white rounded-xl text-xs font-bold shadow-md active:scale-95 transition-all"
                 >
@@ -2090,6 +2084,14 @@ export const MerchantsView: React.FC<MerchantsViewProps> = ({
         </div>
         </ModalPortal>
       )}
+
+      {/* Remaining Debt Screenshot Share Modal (Portaled above Merchant Statement Modal) */}
+      <RemainingDebtShareModal
+        merchant={isRemainingDebtShareOpen ? activeMerchant : null}
+        currentDebt={activeMerchant ? (merchantBalances[activeMerchant.id]?.currentDebt || 0) : 0}
+        currency={currency}
+        onClose={() => setIsRemainingDebtShareOpen(false)}
+      />
 
       {/* Confirmation Modal */}
       <ConfirmModal
